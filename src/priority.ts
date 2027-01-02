@@ -11,7 +11,7 @@ import { movedPeople } from './impact';
 import { OWNER_PATH } from './owners';
 
 export type Weight = 'fix' | 'break' | 'look';
-export interface Point { weight: Weight; from: 'blocker' | 'fact' | 'caution' | 'review' | 'warning' | 'rights' | 'source'; text: string; /** Needs attention: what was found and how, or why it can't be checked. */ proof?: Proof; /** What its note has to say. */ ask?: string; /** How it is when this deploys: said beside the note. */ fact?: string; /** What its note is kept under. */ ref?: string; /** Of a caution: its id. */ id?: string; key?: string; keys?: string[] }
+export interface Point { weight: Weight; from: 'blocker' | 'fact' | 'caution' | 'review' | 'warning' | 'rights' | 'source'; text: string; /** Needs attention: what was found and how, or why it can't be checked. */ proof?: Proof; /** What its note has to say. */ ask?: string; /** How it is when this deploys: said beside the note. */ fact?: string; /** What its note is kept under. */ ref?: string; /** Of a caution: its id. */ id?: string; key?: string; keys?: string[]; /** Where it stands in each of them. */ each?: string[] }
 
 /** What needs attention, the worst first: what stops working, goes missing or ends up twice. What a caution is, proof.ts says. */
 const BREAKS = [
@@ -69,7 +69,7 @@ export function points(p: Plan, blockers: string[] = p.blockers ?? []): Point[] 
   for (const c of p.cautions ?? []) {
     if (c.id.startsWith('owner-missing:') && fixes.has(c.id.slice(14))) continue;
     const at = BREAKS.findIndex((id) => c.id.startsWith(id)), on = needsAttention(c.id);
-    rest.push({ weight: on ? 'break' : 'look', from: 'caution', text: c.text, id: c.id, key: c.key, ...(c.proof ? { proof: c.proof } : {}), ...(c.ask ? { ask: c.ask } : {}), ...(c.fact ? { fact: c.fact } : {}), ...(c.keys ? { keys: c.keys } : {}), rank: !on ? 200 : c.proof?.kind === 'cant' ? 150 + Math.max(0, at) / 100 : at < 0 ? 140 : at });
+    rest.push({ weight: on ? 'break' : 'look', from: 'caution', text: c.text, id: c.id, key: c.key, ...(c.proof ? { proof: c.proof } : {}), ...(c.ask ? { ask: c.ask } : {}), ...(c.fact ? { fact: c.fact } : {}), ...(c.keys ? { keys: c.keys } : {}), ...(c.each ? { each: c.each } : {}), rank: !on ? 200 : c.proof?.kind === 'cant' ? 150 + Math.max(0, at) / 100 : at < 0 ? 140 : at });
   }
   for (const f of (p.analysis?.findings ?? []).filter((x) => x.level === 'high')) {
     // Its source is named in what has to be fixed first: then it isn't open which one is meant.
@@ -111,7 +111,10 @@ export function notesIn(text: string): Record<string, string> {
 /** The risk as it is said: never low while something was found that needs attention. What can't be checked doesn't raise it. */
 export function riskNow(p: Plan): Plan['risk'] {
   const n = points(p, []).filter((x) => x.weight === 'break' && x.proof?.kind !== 'cant').length;
-  return p.risk?.level === 'low' && n ? { ...p.risk, level: 'medium', reasons: [...p.risk.reasons.filter((x) => !/that needs? attention$/.test(x)), `${n === 1 ? '1 point that needs' : `${n} points that need`} attention`] } : p.risk;
+  if (!p.risk) return p.risk;
+  // As many as the page lists, and not how many raised the risk.
+  const reasons = [...p.risk.reasons.filter((x) => !/that needs? attention$/.test(x)), ...(n ? [`${n === 1 ? '1 point that needs' : `${n} points that need`} attention`] : [])];
+  return { ...p.risk, level: p.risk.level === 'low' && n ? 'medium' : p.risk.level, reasons };
 }
 
 /** The key in front only where the text doesn't name the object itself. */
@@ -121,6 +124,8 @@ const nameOfKey = (key: string): string => key.slice(key.indexOf('::') + 2);
 /** What has to be fixed, and is the same for several objects: one line with their names. `key` is the object a line is about. */
 export function fixesTogether(lines: string[]): string[] {
   const part = (b: string): { key: string; why: string; text: (keys: string) => string } | null => {
+    const needs = /^(WORKFLOW::.+?) (uses the workflow parameter ".+?", which isn't in .+)$/s.exec(b);
+    if (needs) return { key: needs[1], why: needs[2], text: (l) => `${l}. Each of them ${needs[2]}` };
     const m = /^([A-Z_]+::.+?): (.+)$/s.exec(b);
     if (!m) return null;
     const from = /^Needs the entitlements? .+ from source "(.+?)", (which .+)$/s.exec(m[2]);

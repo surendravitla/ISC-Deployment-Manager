@@ -5,7 +5,7 @@ import type { TextDiff } from '../../../../src/textdiff';
 export type Tone = 'ok' | 'bad' | 'warn' | 'info' | 'off';
 
 /** What a check said: to fix, needs attention (found, or can't be checked), or good to know. */
-export interface Point { weight: 'fix' | 'break' | 'look'; from?: string; text: string; proof?: { kind: 'found' | 'cant'; checked: string; call?: string; answer?: string }; ask?: string; fact?: string; /** What its note is kept under. */ ref?: string; id?: string; key?: string; keys?: string[] }
+export interface Point { weight: 'fix' | 'break' | 'look'; from?: string; text: string; /** Where it stands in each object. */ each?: string[]; proof?: { kind: 'found' | 'cant'; checked: string; call?: string; answer?: string }; ask?: string; fact?: string; /** What its note is kept under. */ ref?: string; id?: string; key?: string; keys?: string[] }
 
 export interface DeploymentSummary {
   /** Who asked for it first, when somebody else planned it again. */

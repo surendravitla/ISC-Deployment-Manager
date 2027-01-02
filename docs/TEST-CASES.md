@@ -666,8 +666,12 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 508 | The name in production begins with the name of the sandbox, such as HR and HR PROD | Nothing is asked where the new name stands already, and the object can be deleted | names | Yes |
 | 509 | Deploy held-back objects, and the object has another name in production | The sandbox is asked by the name it has there, and the object is deployed | names | Yes |
 | 510 | A workflow that a person starts from the Launchpad, or one with an event the app has no words for | The plan says it in words, without the id of the workflow | analysis | Not yet |
-| 511 | A workflow names an entitlement or a person by a variable, such as the one of a loop | It is not called missing, and the variable stays as it is | approvalstep | Not yet |
-| 512 | Several transforms read a source that the target doesn't have, each in another field | One line with the source and all of them | approvalstep | Not yet |
+| 511 | A workflow names an entitlement or a person by a variable, such as the one of a loop | It is not called missing, and the variable stays as it is | approvalstep | Yes |
+| 512 | Several transforms read a source that the target doesn't have, each in another field | One line with the source and all of them | approvalstep | Yes |
 | 513 | The filter of a trigger says one thing, such as a department that changes | Said in words | approvalstep | Not yet |
-| 514 | A help text starts with a word such as Token or Basic | It is not taken for a password, and it stays in the files | sealed | Not yet |
-| 515 | Four workflows or more have secrets to enter again, call an API that ends or still have sandbox values | One line for all of them, with the place for each | manynames | Not yet |
+| 514 | A help text starts with a word such as Token or Basic | It is not taken for a password, and it stays in the files | sealed | Yes |
+| 515 | Four workflows or more have secrets to enter again, call an API that ends or still have sandbox values | One line for all of them, with the place for each | manynames | Yes |
+| 516 | A filter of a trigger says from what to what an attribute changes, or has a list | Said in words | approvalstep | Not yet |
+| 517 | A workflow has no trigger yet | The plan says that nothing starts it yet | approvalstep | Not yet |
+| 518 | Several workflows need the same workflow parameter | One line with the parameter and all of them | approvalstep | Not yet |
+| 519 | The number of points in the line about the risk | The same number that the page lists | priority | Not yet |

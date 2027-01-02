@@ -5,6 +5,7 @@
 import type { Analysis } from './analysis';
 import type { Approval, ChangeWindow, FreezePeriod, Policy, Substitution } from './policy';
 import { ExportDoc, keyOf } from './spconfig';
+import { TYPE_LABELS } from './words';
 
 // ---------------------------------------------------------------- risk
 
@@ -32,7 +33,7 @@ export function riskOf(keys: string[], analysis: Analysis | undefined): Risk {
     const w = TYPE_WEIGHT[t] ?? 1;
     const add = Math.min(w * n, w * 3);
     score += add;
-    if (w >= 3) reasons.push(`${n} ${t.toLowerCase().replace(/_/g, ' ')} change${n === 1 ? '' : 's'}`);
+    if (w >= 3) reasons.push(`${n} ${(TYPE_LABELS[t] ?? t.toLowerCase().replace(/_/g, ' ')).replace(/^[A-Z](?=[a-z]+( |$))/, (c) => c.toLowerCase())} change${n === 1 ? '' : 's'}`);
   }
   const people = peopleAffected(analysis);
   if (people) {

@@ -18,7 +18,7 @@ import { declaredSecretNames, isMasked, looksSecret, SECRET_REMOVED, secretInTex
 import { ownersIn } from './owners';
 import type { Proof } from './proof';
 
-export interface Caution { id: string; key: string; text: string; /** What came back when the app looked, where a check has an answer of its own. */ saw?: string; /** What the developer's note has to say. */ ask?: string; /** How it is when this deploys, whatever the note says. */ fact?: string; proof?: Proof; /** All objects of a caution that is said once for several. */ keys?: string[] }
+export interface Caution { id: string; key: string; text: string; /** What came back when the app looked, where a check has an answer of its own. */ saw?: string; /** What the developer's note has to say. */ ask?: string; /** How it is when this deploys, whatever the note says. */ fact?: string; proof?: Proof; /** All objects of a caution that is said once for several. */ keys?: string[]; /** And where it stands in each of them. */ each?: string[] }
 
 /** The longest name SailPoint's API documents for a transform. */
 export const TRANSFORM_NAME = 50;
@@ -36,15 +36,15 @@ export const oddNames = (items: SpItem[]): Caution[] => items.flatMap((it) => {
 });
 
 const SAME = 4;
-/** Cautions of one kind that differ only in where it stands: said once, with the place for each object. */
-const ONE_KIND: { is: RegExp; /** What has to be the same. */ same: number[]; /** What is said of each object. */ each: (m: RegExpExecArray) => string; say: (m: RegExpExecArray, n: string, list: string) => string }[] = [
-  { is: /^ calls (.+?) \((\/.+?)\) in (steps? ".+?")\. (.+)$/s, same: [1, 4], each: (m) => `${m[2]} in ${m[3]}`, say: (m, n, list) => `${n} workflows call ${m[1]}. ${m[4]} ${list}.` },
-  { is: /^ has (?:a field that holds a secret|\d+ fields that hold secrets) \((.+?)\)\. (.+)$/s, same: [2], each: (m) => m[1], say: (m, n, list) => `${n} workflows have fields that hold secrets. ${m[2]} ${list}.` },
-  { is: /^ is new in (.+?)\. It still has the sandbox value for (.+)\. ((?:If|Enter) .+)$/s, same: [1, 3], each: (m) => m[2], say: (m, n, list) => `${n} objects are new in ${m[1]} and still have values of the sandbox. ${m[3]} ${list}.` },
+/** Cautions of one kind that differ only in where it stands: said once, and the place for each object is kept beside it. */
+const ONE_KIND: { is: RegExp; /** What has to be the same. */ same: number[]; /** What is said of each object. */ each: (m: RegExpExecArray) => string; say: (m: RegExpExecArray) => string }[] = [
+  { is: /^ calls (.+?) \((\/.+?)\) in (steps? ".+?")\. (.+)$/s, same: [1, 4], each: (m) => `${m[2]} in ${m[3]}`, say: (m) => `Each of them calls ${m[1]}. ${m[4]}` },
+  { is: /^ has (?:a field that holds a secret|\d+ fields that hold secrets) \((.+?)\)\. (.+)$/s, same: [2], each: (m) => m[1], say: (m) => `Each of them has fields that hold secrets. ${m[2]}` },
+  { is: /^ is new in (.+?)\. It still has the sandbox value for (.+)\. ((?:If|Enter) .+)$/s, same: [1, 3], each: (m) => m[2], say: (m) => `Each of them is new in ${m[1]} and still has values of the sandbox. ${m[3]}` },
   { is: /^ has the web address of another tenant in it, (.+?) \((.+?)\)\. It is not changed, so in (.+?) it will still go to .+$/s, same: [3], each: (m) => `${m[1]} in ${m[2]}`,
-    say: (m, n, list) => `${n} objects have the web address of another tenant in them. It is not changed, so in ${m[3]} they will still go there. Correct it if that is wrong. ${list}.` },
+    say: (m) => `Each of them has the web address of another tenant in it. It is not changed, so in ${m[3]} it will still go there. Correct it if that is wrong.` },
 ];
-const LISTED = 20;
+const someOf = (keys: string[]): string => `${keys.length.toLocaleString('en-US')} objects (${keys.slice(0, 5).join(', ')}${keys.length > 5 ? ` and ${keys.length - 5} more` : ''})`;
 function onePerKind(cautions: Caution[]): Caution[] {
   const kindOf = (c: Caution) => {
     if (!c.key || c.keys || !c.text.startsWith(c.key)) return null;
@@ -58,8 +58,7 @@ function onePerKind(cautions: Caution[]): Caution[] {
     if (!k || all.length < SAME) return [c];
     if (done.has(k.sig)) return [];
     done.add(k.sig);
-    const list = all.slice(0, LISTED).map((x) => `${x.key}: ${k.kind.each(kindOf(x)!.m)}`).join('; ') + (all.length > LISTED ? `; and ${all.length - LISTED} more` : '');
-    return [{ ...c, id: `${c.id}:${all.length}`, keys: all.map((x) => x.key), text: k.kind.say(k.m, all.length.toLocaleString('en-US'), list) }];
+    return [{ ...c, id: `${c.id}:${all.length}`, keys: all.map((x) => x.key), each: all.map((x) => `${x.key}: ${k.kind.each(kindOf(x)!.m)}`), text: `${someOf(all.map((x) => x.key))}. ${k.kind.say(k.m)}` }];
   });
 }
 /** The same words about four objects or more are said once, with their names: three hundred lines are read by nobody. */
@@ -76,7 +75,7 @@ export function saidOnce(every: Caution[]): Caution[] {
     if (done.has(s)) return [];
     done.add(s);
     const rest = c.text.slice(c.key.length), keys = all.map((x) => x.key);
-    return [{ id: `${c.id}:${all.length}`, key: c.key, keys, text: `${keys.length.toLocaleString('en-US')} objects (${keys.slice(0, 5).join(', ')}${keys.length > 5 ? ` and ${keys.length - 5} more` : ''}). ${rest.startsWith(':') ? `For each of them:${rest.slice(1)}` : `Each of them${rest}`}` }];
+    return [{ id: `${c.id}:${all.length}`, key: c.key, keys, text: `${someOf(keys)}. ${rest.startsWith(':') ? `For each of them:${rest.slice(1)}` : `Each of them${rest}`}` }];
   });
 }
 /** The same for lines that only carry their words: `keys` are the objects they can be about. */

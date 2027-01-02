@@ -435,7 +435,19 @@ async function main() {
     const undoneText = await admin.locator('section[aria-labelledby="rolled"]').innerText();
     check('a rollback says what was set back, brought back and deleted', ['was set back to its earlier version', 'was created again', 'was deleted'].every((x) => undoneText.includes(x)), undoneText);
     await look(admin, 'Rolled back, in words', 'rolled-back-words');
-    await admin.unroute(theOne, undone); await admin.reload(); await settle(admin);
+    await admin.unroute(theOne, undone);
+    const many = async (route) => {
+      const r = await route.fetch(); const d = await r.json(), keys = Array.from({ length: 28 }, (_, i) => `WORKFLOW::Acme mail ${i + 1}`);
+      d.points = [{ weight: 'break', from: 'caution', id: 'secrets:x:28', ref: '0a1b2c3d', key: keys[0], keys, each: keys.map((k) => `${k}: steps.HTTP Request.attributes.param_oauth.mapping.auth_client_secret`), text: '28 objects (WORKFLOW::Acme mail 1, WORKFLOW::Acme mail 2 and 26 more). Each of them has fields that hold secrets.' }];
+      await route.fulfill({ response: r, json: d });
+    };
+    await admin.route(theOne, many); await admin.reload(); await settle(admin);
+    await admin.evaluate(() => { for (const x of document.querySelectorAll('details')) if (x.querySelector('details')) x.open = true; });
+    const where = admin.locator('details', { hasText: 'Show where, for all 28' }).last();
+    check('one line for 28 objects, and where it stands in each of them only when it is opened', await where.locator('li').count() === 28 && !await where.locator('li').first().isVisible(), await where.innerText().catch(() => 'not there'));
+    await where.locator('summary').click(); check('it opens with every object in it', await where.locator('li').last().isVisible());
+    await look(admin, 'Where it stands in each object', 'where-in-each');
+    await admin.unroute(theOne, many); await admin.reload(); await settle(admin);
 
     for (const [name, sig] of [['Change report', '<!do'], ['Evidence zip', 'PK'], ['Report a problem', 'PK']]) {
       const problem = name === 'Report a problem', button = problem ? admin.getByRole('button', { name: 'Save a file instead' }) : (name === 'Change report' ? admin.locator('.band') : admin.locator('.links').last()).getByRole('button', { name });

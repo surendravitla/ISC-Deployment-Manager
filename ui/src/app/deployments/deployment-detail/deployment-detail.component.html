@@ -24,6 +24,7 @@
 <ng-template #pointLine let-x>
   @if (data(); as d) {
     <div>@if (x.weight === 'break') { <strong>{{ x.proof?.kind === 'cant' ? 'Can\'t check:' : 'Found:' }}</strong>&ngsp;}@if (x.key && x.from === 'review') { <strong>{{ splitKey(x.key).name }}:</strong>&ngsp;}{{ inMyTime(x.text) | plain }}
+      @if (x.each?.length) { <details class="proof"><summary>Show where, for all {{ x.each.length }}</summary><ul class="differs">@for (w of x.each; track w) { <li class="break">{{ w | plain }}</li> }</ul></details> }
       @if (x.weight === 'break') { <ng-container *ngTemplateOutlet="proofOf; context: { $implicit: x.proof }" /> }
       @if (x.from === 'caution') {
                   @if (ownerOf(x); as owner) {

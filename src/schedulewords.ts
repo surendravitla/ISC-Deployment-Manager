@@ -11,7 +11,7 @@ export function scheduleInWords(cron: string, timeZone?: string): string | null 
   const zone = timeZone ? ` (${timeZone} time)` : '';
   if (any(hour)) return any(day) && any(month) && any(week) ? `every hour, ${Number(min)} minutes after the hour` : null;
   const every = /^(?:\*|0)\/(\d{1,2})$/.exec(hour);
-  if (every) return any(day) && any(month) && any(week) ? `every ${Number(every[1])} hours` : null;
+  if (every) return any(day) && any(month) && any(week) ? (Number(every[1]) === 1 ? 'every hour' : `every ${Number(every[1])} hours`) : null;
   if (!/^\d{1,2}(,\d{1,2})*$/.test(hour)) return null;
   const at = ` at ${list(hour.split(',').map((h) => `${Number(h) % 12 || 12}:${min.padStart(2, '0')} ${Number(h) % 24 < 12 ? 'AM' : 'PM'}`))}${zone}`;
   if (!any(week)) {

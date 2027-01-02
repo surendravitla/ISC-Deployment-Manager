@@ -34,6 +34,19 @@ test('when a workflow runs is said in words, without ids', () => {
   assert.equal(filterInWords('$.changes[?(@.attribute == "cloudLifecycleState"  && @.newValue=="inactive")]'), 'cloudLifecycleState changes to "inactive"');
   const long = '$.changes[?(@.attribute=="a" || @.attribute=="b")]';
   assert.equal(filterInWords(long), long);
+  for (const [filter, words] of [
+    ['$.changes[?(@.attribute=="department" && @.oldValue=="Finance" && @.newValue=="sales")]', 'department changes from "Finance" to "sales"'],
+    ["$.trigger.changes[?(@.attribute == 'manager')]", 'manager changes'],
+    ["$.trigger.changes[?(@.attribute == 'cloudLifecycleState' && @.newValue == 'inactive')]", 'cloudLifecycleState changes to "inactive"'],
+    ['$.changes[?(@.attribute == "cloudLifecycleState" && @.newValue in ["inactive", "terminated"])]', 'cloudLifecycleState changes to "inactive" or "terminated"'],
+    ["$.changes[?(@.attribute == 'sub' && @.oldValue in ['A','B'] && @.newValue in ['C & D','E','F'])]", 'sub changes from "A" or "B" to "C & D", "E" or "F"'],
+    ['$[?(@.source.id == "97a3" && @.accountChangeTypes contains "ENTITLEMENTS_ADDED")]', 'source id is "97a3" and accountChangeTypes contains "ENTITLEMENTS_ADDED"'],
+    ['$.changes[?(@.attribute=="a" && @.other=="b")]', '$.changes[?(@.attribute=="a" && @.other=="b")]'],
+  ]) assert.equal(filterInWords(filter), words);
+  assert.equal(describeTrigger({ type: 'EVENT', attributes: {} }), "Nothing starts it yet, because its trigger isn't chosen");
+  assert.equal(describeTrigger({ type: 'SCHEDULED', attributes: { cronString: '0 */1 * * *' } }), 'Every hour');
+  const param = (n: string) => `WORKFLOW::${n} uses the workflow parameter "Acme sign-in", which isn't in acme. Create it there first.`;
+  assert.deepEqual(fixesTogether([param('A'), param('B: two')]), ['2 objects (WORKFLOW::A, WORKFLOW::B: two). Each of them uses the workflow parameter "Acme sign-in", which isn\'t in acme. Create it there first.']);
 });
 
 test('what a workflow names by a variable is nothing that could be missing', () => {

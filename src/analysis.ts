@@ -963,7 +963,8 @@ export function describeTrigger(t: any): string {
   if (type === 'EXTERNAL') return 'When an external system calls it (API trigger)';
   if (type === 'REQUEST_RESPONSE' || type === 'FORM') return 'When a person submits a form or request';
   const id = String(a.id ?? '');
-  const what = EVENTS.find(([re]) => re.test(id))?.[1] ?? (id ? `the event "${id.replace(/^[a-z]+:/, '').replace(/[-_:]+/g, ' ')}" happens` : 'an event happens');
+  if (!id) return "Nothing starts it yet, because its trigger isn't chosen";
+  const what = EVENTS.find(([re]) => re.test(id))?.[1] ?? `the event "${id.replace(/^[a-z]+:/, '').replace(/[-_:]+/g, ' ')}" happens`;
   const given = a['filter.$'] ?? a.filter;
   // Which form or which workflow it is: an id that says nothing to a reader.
   const filter = /^\$\[\?\(@\.(?:formDefinitionId|workflowId) == '[0-9a-f-]{36}'\)\]$/i.test(String(given ?? '')) ? '' : given;
@@ -971,13 +972,26 @@ export function describeTrigger(t: any): string {
 }
 
 const SIGNS: Record<string, string> = { '==': 'is', '!=': 'is not', '>=': 'is at least', '<=': 'is at most', '>': 'is over', '<': 'is under' };
-/** The filter of a trigger, where it says one thing: "department changes", 'the department is "sales"'. Anything longer stays as it is written. */
+/** The filter of a trigger in words: "department changes", 'the department is "sales"'. What isn't understood stays as it is written. */
 export function filterInWords(f: string): string {
-  const value = `("[^"]*"|'[^']*'|[\\d.]+)`, shown = (v: string) => v.replace(/^'(.*)'$/, '"$1"');
-  const change = new RegExp(`^\\$\\.changes\\[\\?\\(@\\.attribute\\s*==\\s*["']([^"']+)["']\\s*(?:&&\\s*@\\.(?:oldValue\\s*!=\\s*@\\.newValue|newValue\\s*==\\s*${value})\\s*)?\\)\\]$`).exec(f.trim());
-  if (change) return `${change[1]} changes${change[2] ? ` to ${shown(change[2])}` : ''}`;
-  const one = new RegExp(`^(?:.*\\])?\\$?\\[?\\$?\\[\\?\\([@$]\\.([\\w.]+)\\s*(==|!=|>=|<=|>|<)\\s*${value}\\s*\\)\\]$`).exec(f.trim());
-  return one && !/&&|\|\|/.test(f) ? `${one[1].split('.').slice(-2).join(' ').replace(/^attributes /, '').replace(/_/g, ' ')} ${SIGNS[one[2]]} ${shown(one[3])}` : f;
+  const shown = (v: string) => v.trim().replace(/^'(.*)'$/, '"$1"');
+  const many = (v: string) => { const all = [...v.matchAll(/"[^"]*"|'[^']*'|[\d.]+/g)].map((m) => shown(m[0])); return all.length > 1 ? `${all.slice(0, -1).join(', ')} or ${all[all.length - 1]}` : all[0] ?? ''; };
+  const inside = /^\$(?:\.trigger)?(\.changes)?\[\?\((.+)\)\]$/s.exec(f.trim()) ?? /^.*\]()\$?\[\?\((.+)\)\]$/s.exec(f.trim());
+  if (!inside || /\|\|/.test(inside[2])) return f;
+  const parts = inside[2].split(/\s*&&\s*/).map((c) => /^\(?[@$]\.([\w.]+)\s*(==|!=|>=|<=|>|<|in\b|contains\b)\s*(.+?)\)?$/s.exec(c.trim()));
+  if (parts.some((x) => !x)) return f;
+  const said = (parts as RegExpExecArray[]).map(([, field, sign, value]) => ({ field, sign, value: value.trim() }));
+  if (inside[1]) {
+    const name = said.find((x) => x.field === 'attribute' && x.sign === '=='), from = said.find((x) => x.field === 'oldValue'), to = said.find((x) => x.field === 'newValue');
+    const rest = said.filter((x) => x !== name && x !== from && x !== to);
+    if (!name || rest.length || said.length > 3) return f;
+    const plain = shown(name.value).replace(/"/g, '');
+    if (from?.value === '@.newValue' || to?.value === '@.oldValue') return said.length === 2 && (from ?? to)!.sign === '!=' ? `${plain} changes` : f;
+    if ([from, to].some((x) => x && !['==', 'in'].includes(x.sign))) return f;
+    return `${plain} changes${from ? ` from ${many(from.value)}` : ''}${to ? ` to ${many(to.value)}` : ''}`;
+  }
+  if (said.some((x) => !/^(".*"|'.*'|[\d.]+|\[.*\]|true|false)$/s.test(x.value))) return f;
+  return said.map((x) => `${x.field.split('.').slice(-2).join(' ').replace(/^attributes /, '').replace(/_/g, ' ')} ${x.sign === 'in' ? `is ${many(x.value)}` : x.sign === 'contains' ? `contains ${shown(x.value)}` : `${SIGNS[x.sign]} ${shown(x.value)}`}`).join(' and ');
 }
 
 const RISKY: [RegExp, string][] = [

@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sayOnce } from '../src/pipeline';
-import { fixesTogether, points, said } from '../src/priority';
+import { fixesTogether, points, riskNow, said } from '../src/priority';
 import { planMarkdown } from '../src/pipeline';
+import { riskOf } from '../src/governance';
 
 const plan = (over: object): any => ({ runId: 'R', target: 'acme-prod', ticket: 'CHG-1', author: 'alex', bundleHash: 'a'.repeat(64), adds: [], modifies: {}, notInBundle: 0, warnings: [], blockers: [], cautions: [], impact: { profiles: {} }, sourcesBefore: [], ...over });
 
@@ -69,4 +70,20 @@ test('what has to be fixed and is the same for several objects is one line with 
   assert.deepEqual(points(plan({ blockers: lines })).map((x) => x.weight), ['fix', 'fix', 'fix']);
   assert.equal(said({ weight: 'break', from: 'review', key: 'SOURCE::Acme (1)', text: 'Source "Acme (1)" already fails its connection test.' } as any), 'Source "Acme (1)" already fails its connection test.', 'the name once');
   assert.equal(said({ weight: 'break', from: 'review', key: 'ROLE::A', text: 'Loses people.' } as any), 'ROLE::A: Loses people.');
+});
+
+test('the line about the risk counts the points that the page lists', () => {
+  const caution = (n: number) => ({ id: `takes-back:ROLE::R${n}:C`, key: `ROLE::R${n}`, text: `ROLE::R${n} takes back C.` });
+  const risk = (level: string, reasons: string[]) => ({ score: 20, level, reasons });
+  const p = plan({ cautions: [1, 2, 3].map(caution), risk: risk('high', ['11 SoD policy changes', '2 points that need attention']) });
+  assert.deepEqual(riskNow(p), risk('high', ['11 SoD policy changes', '3 points that need attention']));
+  assert.deepEqual(riskNow(plan({ cautions: [caution(1)], risk: risk('low', []) })), risk('medium', ['1 point that needs attention']));
+  assert.deepEqual(riskNow(plan({ risk: risk('low', []) })), risk('low', []));
+  assert.deepEqual(riskOf(['SOD_POLICY::A', 'WORKFLOW::B', 'WORKFLOW::C'], undefined).reasons, ['1 SoD policy change', '2 workflow changes']);
+});
+
+test('where something stands in each object goes with the point, and the sentence stays short', () => {
+  const each = ['WORKFLOW::A: steps.X.y', 'WORKFLOW::B: steps.Z.y'];
+  const [one] = points(plan({ cautions: [{ id: 'secrets:WORKFLOW::A:4', key: 'WORKFLOW::A', keys: ['WORKFLOW::A', 'WORKFLOW::B'], each, text: '2 objects (WORKFLOW::A, WORKFLOW::B). Each of them has fields that hold secrets.' }] }));
+  assert.deepEqual(one.each, each);
 });
