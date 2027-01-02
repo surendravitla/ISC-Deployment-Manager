@@ -1857,7 +1857,7 @@ async function prioritiesNow(run: Run, target: IscClient, items: SpItem[], say: 
   const moved = applied.filter((x) => isNew.has(x.key));
   if (!moved.length) return items;
   run.save(PRIORITIES, { ...run.load<Record<string, number>>(PRIORITIES, {}), ...Object.fromEntries(moved.map((x) => [x.key, Number(x.to)])) });
-  for (const x of moved) { say(`${x.key} gets priority ${x.to}: ${String(x.value).toLowerCase().replace(/^taken by/, 'another profile took the one in the plan,')}`); run.audit('priority-moved', actor, { key: x.key, from: x.from, to: x.to, why: x.value }); }
+  for (const x of moved) { say(`${x.key} gets priority ${x.to}: ${String(x.value).replace(/^Taken by/, 'another profile took the one in the plan,')}`); run.audit('priority-moved', actor, { key: x.key, from: x.from, to: x.to, why: x.value }); }
   const by = new Map(bundle.objects.map((x) => [keyOf(x), x]));
   return items.map((x) => (moved.some((m) => m.key === keyOf(x)) ? by.get(keyOf(x))! : x));
 }
