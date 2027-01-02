@@ -1832,6 +1832,29 @@ export function freePriorities(bundle: ExportDoc, there: ExportDoc, tenant: stri
   return { bundle: { ...bundle, objects }, applied, cautions };
 }
 
+/**
+ * Another deployment can have made an identity profile since the plan, with the priority this one wanted. Looked up right before the import:
+ * a new profile then takes the next free one, which is kept for the check after the deployment.
+ */
+async function prioritiesNow(run: Run, target: IscClient, items: SpItem[], say: (s: string) => void, actor: string): Promise<SpItem[]> {
+  const isNew = new Set(run.load<Plan>('plan.json').adds);
+  if (!items.some((it) => it.self?.type === 'IDENTITY_PROFILE' && isNew.has(keyOf(it)))) return items;
+  const now = await exportConfig(target, ['IDENTITY_PROFILE'], `iscdm priorities ${run.id}`);
+  const { bundle, applied } = freePriorities({ version: 1, objects: items } as unknown as ExportDoc, now, target.tenantName);
+  const moved = applied.filter((x) => isNew.has(x.key));
+  if (!moved.length) return items;
+  run.save(PRIORITIES, { ...run.load<Record<string, number>>(PRIORITIES, {}), ...Object.fromEntries(moved.map((x) => [x.key, Number(x.to)])) });
+  for (const x of moved) { say(`${x.key} gets priority ${x.to}: ${String(x.value).toLowerCase().replace(/^taken by/, 'another profile took the one in the plan,')}`); run.audit('priority-moved', actor, { key: x.key, from: x.from, to: x.to, why: x.value }); }
+  const by = new Map(bundle.objects.map((x) => [keyOf(x), x]));
+  return items.map((x) => (moved.some((m) => m.key === keyOf(x)) ? by.get(keyOf(x))! : x));
+}
+const PRIORITIES = 'priorities.json';
+/** The bundle as it was written: with the priorities that had to be others by then. */
+function withPriorities(run: Run, bundle: ExportDoc): ExportDoc {
+  const given = run.load<Record<string, number>>(PRIORITIES, {});
+  return Object.keys(given).length ? { ...bundle, objects: bundle.objects.map((x) => (given[keyOf(x)] === undefined ? x : { ...x, object: { ...x.object, priority: given[keyOf(x)] } } as SpItem)) } : bundle;
+}
+
 /** Whether SailPoint makes this object by itself with one that was just created: details of a source, states of a profile. */
 export function cameWithNew(key: string, created: string[]): boolean {
   const type = key.split('::')[0];
@@ -2056,10 +2079,7 @@ ${message}`, reason, until, folderTrouble(e));
       // Sources in the import: lists holding a target secret are taken out of the file; secrets are read before and after.
       const srcs = part.filter((it) => it.self?.type === 'SOURCE');
       const before = new Map<string, { full: any; paths: ReturnType<typeof secretPaths> }>();
-      const file = part.map((it) => {
-        if (it.self?.type !== 'SOURCE') return it;
-        return it;
-      });
+      const file = [...await prioritiesNow(run, target, part, say, actor)];
       for (const it of srcs) {
         const full = await readSource(target, String(it.self?.name), dataDir).catch(() => null);
         if (!full) continue;
@@ -2331,7 +2351,7 @@ export async function deployHeldBack(run: Run, target: IscClient, source: IscCli
   const reimported: string[] = [];
   const refusedAgain: HeldBack[] = [];
   // What the others need goes first.
-  const again = items.filter((x) => viaImport.has(keyOf(x))), all = again.map(keyOf);
+  const again = await prioritiesNow(run, target, items.filter((x) => viaImport.has(keyOf(x))), say, actor), all = again.map(keyOf);
   const depth = (it: SpItem, seen: string[] = []): number => {
     const up = refsTo(it).filter((k) => all.includes(k) && !seen.includes(k));
     return up.length ? 1 + Math.max(...up.map((k) => depth(again.find((x) => keyOf(x) === k)!, [...seen, keyOf(it)]))) : 0;
@@ -2432,7 +2452,7 @@ const GIVES_ACCESS = new Set(['ROLE', 'ACCESS_PROFILE', 'SOD_POLICY', 'LIFECYCLE
 
 export async function configCheck(run: Run, target: IscClient, policy?: Policy): Promise<ConfigCheck> {
   const p = planLeft(run);
-  const bundle = run.load<ExportDoc>('bundle.json');
+  const bundle = withPriorities(run, run.load<ExportDoc>('bundle.json'));
   const before = run.load<ExportDoc>('target-before.json');
   // The kinds the target had, and those this deployment brought to it for the first time.
   const types = [...new Set([...before.objects, ...bundle.objects].map((x) => keyOf(x).split('::')[0]))].filter((t) => !PSEUDO_TYPES.has(t)).sort();

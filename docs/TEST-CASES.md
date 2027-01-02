@@ -480,7 +480,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 322 | A workflow, a form, an event trigger | Its trigger and how often it has run; for whom can't be counted before, and the plan says so | reach | Yes |
 | 323 | A rule, connector rule, connector, password policy, governance group | What uses it, and how many people are behind that | reach | Yes. Password policy, connector rule and group |
 | 324 | Notification templates, branding, tenant settings, identity attributes | Everybody in the tenant, with the number | reach | Yes. 886 people |
-| 325 | A deleted object of any kind | Who loses what, first in the list | reach | Not yet |
+| 325 | A deleted object of any kind | Who loses what, first in the list | reach | Yes |
 | 326 | The approval message | Names what is created, changed and deleted, and whom it touches | reach, integrations | Yes. 63 real objects |
 | 327 | An object is changed by hand after the deployment, then verified again | The field, both values, when it was changed, and what to do; a rollback asks first | whydiffers | Yes. Changed in SailPoint by hand; named, then rolled back after a question |
 | 328 | Clean-up by itself: an age for rollback copies and one for deployment records | Only finished ones of that age; both start at never | server, buttons | Not yet |
@@ -542,12 +542,12 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 384 | A source of Active Directory, Entra ID or SharePoint keeps its before and after rules in a list (nativeRules) | A rule that is missing stops the plan, the rule goes in before the source, and a changed rule names the source | needs, ruleapproval | Yes. On a real directory: the rule went in before the source, ran with the old and the new code, and the old code ran again after the rollback |
 | 385 | A comparison is older than the hours in Settings | It is made again by itself, and the page says when. Objects that are being chosen stay chosen, and the new list is offered | versions | Yes, on both servers, for the sandbox, Git and two tenants |
 | 386 | A source of Active Directory has a before or after script and talks to IQService without TLS | SailPoint skips the script without an error, so the plan says that it will not run and what to switch on | ruleapproval | Yes. Without TLS the script was skipped with no error, and the plan said so; with TLS it ran |
-| 387 | Settings, SailPoint platform: the APIs the app uses | Each says where the app uses it and how long it works; only tenants that are connected are listed | apis | Not yet |
+| 387 | Settings, SailPoint platform: the APIs the app uses | Each says where the app uses it and how long it works; only tenants that are connected are listed | apis | Yes |
 | 388 | A personal access token has reached its end date, and a deployment or a rollback is started | It stops before anything is written and names the token as the reason | expiry | Yes, for a deployment and a rollback |
 | 389 | A changed source or connector rule on a source with many accounts | The plan, the page and the message say that no one changes when it is deployed, when it applies, and how many people have an account there | reach, ruleapproval | Not yet |
-| 390 | The sandbox is also the first tenant of the deployment path | From the sandbox, the next tenant a deployment may start at is compared and planned for. When there is none, the page says that there is nothing to move | notmoved | Not yet |
+| 390 | The sandbox is also the first tenant of the deployment path | From the sandbox, the next tenant a deployment may start at is compared and planned for. When there is none, the page says that there is nothing to move | notmoved | Yes |
 | 391 | Applications that only the sandbox has, and their feature is off | The comparison names them, and says where to switch them on | notmoved | Not yet |
-| 392 | A new application with an owner, a source and access profiles | Created with those of the target. A rollback deletes it | applications | Not yet |
+| 392 | A new application with an owner, a source and access profiles | Created with those of the target. A rollback deletes it | applications | Yes |
 | 393 | A changed application | Only what differs is sent, access profiles come and go, and a rollback puts it back | applications | Not yet |
 | 394 | An application SailPoint makes and then refuses to complete | It is taken away again, so that the next try makes no second one | applications | Not yet |
 | 395 | An access profile or a source that an application uses is to be deleted | The plan names the application | applications | Not yet |
@@ -567,7 +567,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 409 | A change made by hand in production is recorded in Git, and the object has another name there | It goes into the file of the sandbox's name, with the names of the sandbox inside | namesflow | Not yet |
 | 410 | A pipeline without the app, with names per tenant | Without name-pairs.json the plan stops; with the file it knows the objects | names | Not yet |
 | 411 | A value per tenant, a secret or a part that stays is set for an object with another name | It is kept under the name of the sandbox and holds under the other one | names | Yes, a value per tenant |
-| 412 | The preview of a name, unlinking, and a known object that is gone | The number of objects and of names that are there already; an admin can unlink; gone ones are marked | namesflow, buttons | Not yet |
+| 412 | The preview of a name, unlinking, and a known object that is gone | The number of objects and of names that are there already; an admin can unlink; gone ones are marked | namesflow, buttons | Yes |
 | 413 | Code names a source by its technical name | The target's own is looked up in the activity log and shown; connector rules can be changed, cloud rules not; a source that is new or not in the log is said | names | Yes: found in the log of both tenants, stopped the plan, and known afterwards |
 | 414 | A new source has the name another source is shown under | The plan stops; without names per tenant it says so | names | Not yet |
 | 415 | A workflow, an email or a form has the address of the sandbox | It becomes the target's, for the API, the admin pages and the sign-in page; in code it is only said, and so is any other tenant | names | Yes, in a plan |
@@ -583,66 +583,66 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 425 | SailPoint doesn't yet find an object that the same deployment created a moment ago | The change is sent again for about a minute, and nothing is made twice | applications | Yes |
 | 426 | A rollback deletes a governance group that a new source uses, and a source whose create profile reads its own values | The source goes first, then the group; nothing is left behind. Refused for another reason, the source keeps its create profile | coverage | Yes: 13 objects, nothing left behind |
 | 427 | The developer checks the technical points before anybody is asked to approve | No message and no entry on Approvals before that; the same points are not asked again after planning again | levels | Yes |
-| 428 | An approver who is not technical opens the email, the Approvals page and the plan | A few plain sentences: what, people, existing objects, risk. The technical part is one click away | levels, integrations, screens | Not yet |
-| 429 | One, two and three levels | In their order, each asked at their turn, as many as the level asks for, never the same person; the later ones see what was said before | levels, screens | Not yet |
+| 428 | An approver who is not technical opens the email, the Approvals page and the plan | A few plain sentences: what, people, existing objects, risk. The technical part is one click away | levels, integrations, screens | Yes |
+| 429 | One, two and three levels | In their order, each asked at their turn, as many as the level asks for, never the same person; the later ones see what was said before | levels, screens | Yes |
 | 430 | Two levels: sent back, planned again, low risk, switched on later | The manager hears nothing when it is sent back; both levels start again; the manager is asked only for the risk chosen | levels | Not yet |
 | 431 | Two levels in a pipeline that is approved in the app | A reviewed pull request is the technical review, and only the manager is asked. Without a review, or reviewed by its author, a colleague is asked | pipelineapp | Not yet |
-| 432 | A manager named in no other list | Can open the app, and has Approvals in the menu | screens | Not yet |
-| 433 | A source was renamed in production, in the sandbox, or another source took its first name; code holds its technical name | The first name stays in the code, the right source is meant, and nothing is guessed | names | Not yet |
+| 432 | A manager named in no other list | Can open the app, and has Approvals in the menu | screens | Yes |
+| 433 | A source was renamed in production, in the sandbox, or another source took its first name; code holds its technical name | The first name stays in the code, the right source is meant, and nothing is guessed | names | Yes |
 | 434 | The owner, source, role or person an object refers to was renamed, and SailPoint still shows the old name | No difference in the plan, the verification, drift or a rollback. A really different one is still reported | rename | Yes: a group and an access profile renamed, then nine kinds changed and verified |
-| 435 | A point that needs attention | Found, with what was read, or can't be checked, with why. The approvers see it with the developer's note, and the evidence on a click. Only what was found raises the risk | levels, screens | Not yet |
+| 435 | A point that needs attention | Found, with what was read, or can't be checked, with why. The approvers see it with the developer's note, and the evidence on a click. Only what was found raises the risk | levels, screens | Yes |
 | 436 | The developer sends a plan without a note | Refused, with what is missing. The same points keep their notes when planned again | levels | Not yet |
-| 437 | The email to an approver of Production | Red label, objects by name, who gets what, source, when, how long it is valid. One button, which opens the page and decides nothing | levels, screens | Not yet |
-| 438 | Full names | Pages and messages say the full name, the details the user name as well | levels, screens | Not yet |
-| 439 | A new governance group: members in the source, and a step after the deployment | Shown for reference, added to nothing. Who doesn't exist in the target is named. The step has a person, who is reminded, and the deployment is not finished before it is done | levels, screens | Not yet |
-| 440 | Approve for Production, and reject | Asked once more, and can be taken back | screens | Not yet |
-| 441 | Other targets with levels of their own | They need those, and Production its own | levels | Not yet |
-| 442 | A level only for riskier changes | Asked for a delete, for changed access and from medium risk on, and the plan says why | levels | Not yet |
-| 443 | The author approves | Never, whatever an older settings file says | levels, screens | Not yet |
+| 437 | The email to an approver of Production | Red label, objects by name, who gets what, source, when, how long it is valid. One button, which opens the page and decides nothing | levels, screens | Yes |
+| 438 | Full names | Pages and messages say the full name, the details the user name as well | levels, screens | Yes |
+| 439 | A new governance group: members in the source, and a step after the deployment | Shown for reference, added to nothing. Who doesn't exist in the target is named. The step has a person, who is reminded, and the deployment is not finished before it is done | levels, screens | Yes |
+| 440 | Approve for Production, and reject | Asked once more, and can be taken back | screens | Yes |
+| 441 | Other targets with levels of their own | They need those, and Production its own | levels | Yes |
+| 442 | A level only for riskier changes | Asked for a delete, for changed access and from medium risk on, and the plan says why | levels | Yes |
+| 443 | The author approves | Never, whatever an older settings file says | levels, screens | Yes |
 | 444 | Nobody answers | A reminder after the hours in Settings, three at most | levels | Not yet |
 | 445 | An approval older than the days in Settings | Doesn't count any more, and the page says so | levels | Not yet |
 | 446 | The developer's notes in a pipeline | In the comment on the pull request and in the approver's email. Text from a commit is never read as part of the page | pipelineapp | Not yet |
-| 447 | A delete, a connector rule, a connector file, an exception, a rename | A point that needs attention, and no approval of its own | levels, coverage, valuetable | Not yet |
-| 448 | A pipeline with a point that has no note | Stops before the approval and names the point | pipelineapp | Not yet |
+| 447 | A delete, a connector rule, a connector file, an exception, a rename | A point that needs attention, and no approval of its own | levels, coverage, valuetable | Yes |
+| 448 | A pipeline with a point that has no note | Stops before the approval and names the point | pipelineapp | Yes |
 | 449 | A planned day | The approver reads the day and who starts it | levels | Not yet |
-| 450 | Times on the pages and in messages | In the company's time zone, with its name | zone | Not yet |
-| 451 | Levels where the same people are needed twice, or an author is needed | Not saved for Production, with the level, the number and the names. Said on the page for other targets | strict, screens | Not yet |
-| 452 | A person the plan looked for was created before the deployment | The checks run again before the first write. The point shows as changed or solved, on the page and in the evidence | strict, screens | Not yet |
-| 453 | Something new in the target between the approval and the deployment | Nothing is written, the plan goes back to its developer and needs a new approval | strict | Not yet |
-| 454 | "Mark as done" while people the step names are missing | Not done: who said it and who is missing, by email address. Reminders go on. Once all are there, the app closes the step by itself | strict, levels, screens | Not yet |
-| 455 | A note that says something the group can't do yet | Beside the note stands how it is when this deploys: 0 members | levels, screens | Not yet |
-| 456 | How strict, and the levels | No approval is 0 levels, a second person 1, Strict 2 or more with a ticket and only this copy. Any other mix shows as Custom | screens | Not yet |
+| 450 | Times on the pages and in messages | In the company's time zone, with its name | zone | Yes |
+| 451 | Levels where the same people are needed twice, or an author is needed | Not saved for Production, with the level, the number and the names. Said on the page for other targets | strict, screens | Yes |
+| 452 | A person the plan looked for was created before the deployment | The checks run again before the first write. The point shows as changed or solved, on the page and in the evidence | strict, screens | Yes |
+| 453 | Something new in the target between the approval and the deployment | Nothing is written, the plan goes back to its developer and needs a new approval | strict | Yes |
+| 454 | "Mark as done" while people the step names are missing | Not done: who said it and who is missing, by email address. Reminders go on. Once all are there, the app closes the step by itself | strict, levels, screens | Yes |
+| 455 | A note that says something the group can't do yet | Beside the note stands how it is when this deploys: 0 members | levels, screens | Yes |
+| 456 | How strict, and the levels | No approval is 0 levels, a second person 1, Strict 2 or more with a ticket and only this copy. Any other mix shows as Custom | screens | Yes |
 | 457 | With Strict, one admin changes the approval rules | Waits for a second admin. Approvers and admins get an email. Confirmed or refused, it is in the activity, and the next change reports name it | strict, screens | Not yet |
 | 458 | With Strict, the settings file is edited by hand | Nothing is planned or deployed, and one admin can't accept it | strict | Not yet |
 | 459 | Two and three levels in a pipeline, approved in the tool | Level 1 is the review of the pull request where the tool names it. Each later level counts only for the people it names | steps | Not yet |
-| 460 | Two and three levels in a pipeline, approved in the app | The review is level 1, and the app asks for the others in their order | pipelineapp | Not yet |
+| 460 | Two and three levels in a pipeline, approved in the app | The review is level 1, and the app asks for the others in their order | pipelineapp | Yes |
 | 461 | Started more than 4 hours before or after the planned time | Said at the button, and in the change report | strict, screens | Not yet |
-| 462 | The email to an approver | Says why this person is asked | screens | Not yet |
-| 463 | A point is worse at the deployment than in the plan: more people get or lose access, a higher risk | Nothing is written. Its developer and its approvers get both versions, the old note is not enough, and the next approver reads the difference first | strict, screens | Not yet |
+| 462 | The email to an approver | Says why this person is asked | screens | Yes |
+| 463 | A point is worse at the deployment than in the plan: more people get or lose access, a higher risk | Nothing is written. Its developer and its approvers get both versions, the old note is not enough, and the next approver reads the difference first | strict, screens | Yes |
 | 464 | A few people more or less than in the plan | Shown, and the deployment goes on | strict | Not yet |
 | 465 | Strict, and a level only for riskier changes | Two levels always apply to Production. Otherwise it is Custom | screens | Not yet |
 | 466 | Nobody confirms a change of the approval rules | It lapses after the days an approval for Production is valid. Said by email, in the activity and in the next change reports | strict | Not yet |
 | 467 | People's access changes in Production and no test identities are chosen | The plan recommends one or two | screens | Not yet |
 | 468 | An approval for Production that is valid for 1 day | Counts after 23 hours and not after 25. Given too early for the planned time, the approver reads it | levels | Not yet |
-| 469 | A name with a typing mistake, or the uid of a person, in a role or a level | Settings says it. For a uid it names the user name and puts it in with one click. Saving is never refused for it | strict, screens | Not yet |
+| 469 | A name with a typing mistake, or the uid of a person, in a role or a level | Settings says it. For a uid it names the user name and puts it in with one click. Saving is never refused for it | strict, screens | Yes |
 | 470 | The owner of an object is only in the tenant where it is renamed | The checks right before the deployment find nothing new | rename | Not yet |
 | 471 | The only person of a level wrote the change, in a pipeline approved in the app | The deployment says that nobody is left for the level | pipelineapp | Not yet |
-| 472 | Somebody joins or leaves the group in the sandbox between the approval and the deployment | It is deployed. The change is said under "Checked again" and the step after the deployment names who is missing | strict | Not yet |
-| 473 | "Only this copy of the app may deploy" is switched on, then something is planned and something approved earlier is deployed | Both go on. The app's own marker in the tenant is no gap in the export | strict | Not yet |
+| 472 | Somebody joins or leaves the group in the sandbox between the approval and the deployment | It is deployed. The change is said under "Checked again" and the step after the deployment names who is missing | strict | Yes |
+| 473 | "Only this copy of the app may deploy" is switched on, then something is planned and something approved earlier is deployed | Both go on. The app's own marker in the tenant is no gap in the export | strict | Yes |
 | 474 | The email to the admins about new approval rules | Says in whole sentences who approves today and who would approve after the change | strict | Not yet |
-| 475 | More people get a role at the deployment than were approved | It stops. The page, the email and the next approval say why: how many were added to the tenant since the plan, with names, and how many were there before and changed | strict | Not yet |
+| 475 | More people get a role at the deployment than were approved | It stops. The page, the email and the next approval say why: how many were added to the tenant since the plan, with names, and how many were there before and changed | strict | Yes |
 | 476 | A transform or an identity profile changes values, and a role outside the deployment follows them | The manager reads how many people get or lose that role, never "No one gets or loses access" | reach | Not yet |
 | 477 | It was stopped because of something that is solved when it is planned again | "Changed since the last approval" doesn't name it any more | strict | Not yet |
 | 478 | Strict rules, and the second admin is an admin of the app but not of the SailPoint tenant | Reads the settings without a save button and is told who can change them. Can confirm or refuse what a tenant admin asked for | strict | Not yet |
 | 479 | A manager approves for Production while points need attention | One question says how many points, and no box has to be ticked | levels, screens | Not yet |
 | 480 | Several deployments are approved together and one of them is refused | The top of the page names the ones that went through and the one that didn't, with the reason | screens | Not yet |
-| 481 | Many real objects at once, whose source, people and rules are new in the target | Each thing is said once: one line for an object and its entitlements, one for the passwords of a source, one for its rules, one for a missing owner | everyfeature | Not yet |
-| 482 | Somebody is added in Settings by email address, display name or uid | The user name from SailPoint is saved, and the page says who was found. A name that several people have asks which one; a name nobody has is said | screens | Not yet |
-| 483 | Three or more new groups in one deployment, or three or more sources whose connection fails already | The approver reads one line with all the names, and not one for each | reach | Not yet |
+| 481 | Many real objects at once, whose source, people and rules are new in the target | Each thing is said once: one line for an object and its entitlements, one for the passwords of a source, one for its rules, one for a missing owner | everyfeature | Yes |
+| 482 | Somebody is added in Settings by email address, display name or uid | The user name from SailPoint is saved, and the page says who was found. A name that several people have asks which one; a name nobody has is said | screens | Yes |
+| 483 | Three or more new groups in one deployment, or three or more sources whose connection fails already | The approver reads one line with all the names, and not one for each | reach | Yes |
 | 484 | Several objects need the same source that the target doesn't have | One line names the source and the objects that use it | priority | Not yet |
 | 485 | A source or workflow says which column or answer field fills which attribute, such as userName | It is not taken for a user name, an address or a password that is missing | coverage | Not yet |
 | 486 | Jenkins, GitLab or Azure DevOps: the run of a change failed, and only the faulty file is corrected | The next run takes the whole change along, and not only the corrected file | pipelinefiles | Yes. GitLab |
-| 487 | A deployer, an author or somebody who may only look opens the start page | No button and no page that the server would refuse | screens | Not yet |
+| 487 | A deployer, an author or somebody who may only look opens the start page | No button and no page that the server would refuse | screens | Yes |
 | 488 | An owner is found in the target only by the employee number, and the names differ | The plan says who becomes who, so that the developer can choose somebody else | evidence | Not yet |
 | 489 | An access profile nobody has and a group without members are deleted | The plan says that nobody loses access and that it can be undone | reach | Not yet |
 | 490 | A pipeline with one tenant whose connection is called ISC_PRD | It is planned for that tenant and deployed there, and never for the one called ISC_DST | steps | Yes. GitLab and Azure DevOps |

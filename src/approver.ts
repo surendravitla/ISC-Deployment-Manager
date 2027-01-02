@@ -85,7 +85,7 @@ export function inBrief(p: Plan, who = p.author, tenant = p.target, o: BriefOpti
   const lines: InBrief['lines'] = [], people: InBrief['people'] = [];
 
   const access = (Array.isArray(p.analysis?.access) ? p.analysis!.access : []).filter((r) => typeof r?.key === 'string'), listed = Array.isArray(p.analysis?.reach) ? p.analysis!.reach! : [];
-  const reach = listed.filter((r) => !/^(ROLE|ACCESS_PROFILE)::/.test(r.key)), others = Math.max(0, ...reach.filter((r) => !r.later).map((r) => r.people ?? 0)), unknown = listed.some((r) => r.people === null && !r.key.startsWith('SOD_POLICY::')) || access.some((r) => r.predictable === false);
+  const reach = listed.filter((r) => !/^(ROLE|ACCESS_PROFILE)::/.test(r.key)), others = Math.max(0, ...reach.filter((r) => !r.later).map((r) => r.people ?? 0)), unknown = listed.some((r) => r.people === null && !/^(SOD_POLICY|TRIGGER_SUBSCRIPTION)::/.test(r.key)) || access.some((r) => r.predictable === false);
   const gives = (l: unknown): string[] => (Array.isArray(l) ? l : []).filter((x): x is string => typeof x === 'string').map((x) => x.replace(/^[A-Z_]+:/, ''));
   const few = (l: string[]) => and(l.length <= 4 ? l : [...l.slice(0, 3), `${n(l.length - 3)} more`]);
   const sentences: string[] = [];

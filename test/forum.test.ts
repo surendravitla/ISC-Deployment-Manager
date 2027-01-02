@@ -472,6 +472,20 @@ test('an identity profile that fills an attribute SailPoint has and leaves out o
   assert.deepEqual([p.blockers.filter((b: string) => /attribute/.test(b)), p.adds, Object.keys(p.modifies)], [[], ['IDENTITY_PROFILE::Staff'], []]);
 });
 
+test('a new identity profile whose priority somebody took since the plan gets the next free one, and the check knows it', async () => {
+  const { sbx, prd } = env, people = (name: string, priority: number, id: string) => item('IDENTITY_PROFILE', name, { priority, identityAttributeConfig: { enabled: true, attributeTransforms: [] } }, id);
+  sbx.add(people('Acme New', 20, 'S-P'));
+  prd.add(people('Acme Staff', 10, 'P-1'));
+  await plan('PRIO', ['IDENTITY_PROFILE::Acme New']);
+  prd.add(people('Acme Meanwhile', 20, 'P-2'));
+  const sent: number[] = [];
+  prd.onImport = (doc: any, preview: boolean) => { if (!preview) sent.push(...doc.objects.map((o: any) => o.object.priority)); };
+  await deploy('PRIO');
+  assert.deepEqual(sent, [30]);
+  await cli('verify', '--run', 'runs/PRIO', '--actor', 'test-deployer');
+  assert.deepEqual(json('runs/PRIO/verify.json').configCheck.mismatched, {});
+});
+
 test('a source chosen with a deployment and the same in the target is not sent; one with two delete thresholds is told', async () => {
   const { sbx, prd } = env, src = (n: number) => ({ description: 'same', deleteThreshold: 10, connectorAttributes: { deleteThresholdPercentage: n } });
   sbx.add(item('SOURCE', 'HR', src(10), 'S-1')); prd.add(item('SOURCE', 'HR', src(10), 'P-1'));
