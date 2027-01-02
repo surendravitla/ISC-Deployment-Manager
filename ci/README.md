@@ -98,7 +98,7 @@ us: any Git server your pipeline tool can read will do.
    GitHub also on the pull request itself).
 2. It is reviewed and merged as always. Everything that came to the main branch since the last run that went well is one
    change, also when several commits were merged without a merge commit. A change whose run failed comes along with the next
-   one; on GitLab, run the failed pipeline again instead. Take a change out of Git when it should not be deployed.
+   one. Take a change out of Git when it should not be deployed.
 3. The pipeline plans again, against the target as it is now.
 4. Somebody who wrote no part of it approves the plan: in the pipeline tool, or in the app.
 5. It is deployed, verified, and its evidence is kept with the run. If the same objects were changed in the target in the

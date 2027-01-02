@@ -57,7 +57,7 @@ spec:
 variables:
   # A private copy: "https://oauth2:$APP_REPOSITORY_KEY@github.com/acme/deployment-manager.git", with that key as a masked variable.
   APP_REPOSITORY: "https://github.com/surendravitla/ISC-Deployment-Manager.git"
-  APP_VERSION: "v1.2.0-rc.141"        # pin a version
+  APP_VERSION: "v1.2.0-rc.142"        # pin a version
   APPROVALS: "1"                     # as many as the levels in policy.json ask for: 1, 2 or 3
   NEXT_STAGE: ""                     # the second stage of policy.json, such as "production"
   APPROVE_IN: "pipeline"             # or "app"
@@ -111,9 +111,13 @@ plan:
   script:
     - |
       if [ "$CI_PIPELINE_SOURCE" = push ]; then
-        # What the branch was before this push: several commits merged without a merge commit are one change.
-        BASE="$CI_COMMIT_SHA^1"; git merge-base --is-ancestor "${CI_COMMIT_BEFORE_SHA:-none}" "$CI_COMMIT_SHA" 2>/dev/null && BASE="$CI_COMMIT_BEFORE_SHA"
-        export BASE HEAD="$CI_COMMIT_SHA" TITLE="$CI_COMMIT_TITLE" REPOSITORY="$CI_PROJECT_URL"
+        # What the last pipeline that went well was made for, or else what the branch was before this push.
+        BASE="$CI_COMMIT_SHA^1"
+        for before in "$(node .iscdm/ci/gitlab/previous-commit.js)" "${CI_COMMIT_BEFORE_SHA:-}"; do
+          [ -n "$before" ] && [ "$before" != "$CI_COMMIT_SHA" ] && git merge-base --is-ancestor "$before" "$CI_COMMIT_SHA" 2>/dev/null || continue
+          BASE="$before"; break
+        done
+        export BASE MERGED=yes HEAD="$CI_COMMIT_SHA" TITLE="$CI_COMMIT_TITLE" REPOSITORY="$CI_PROJECT_URL"
       fi
       AUTHOR="$GITLAB_USER_LOGIN" sh .iscdm/ci/steps.sh plan
   artifacts:

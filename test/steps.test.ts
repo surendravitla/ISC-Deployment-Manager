@@ -183,3 +183,22 @@ test('a next stage the rules do not have stops there: it is never planned for th
   assert.match(next.out, /no stage named "production"; they have target\./);
   assert.ok(!existsSync('runs/CHG1-production/plan.json'));
 });
+
+test('one tenant under a connection name of its own: planned and deployed there, never in the one called ISC_DST', { skip }, async () => {
+  const other = new FakeTenant('acme-prod'); await other.start();
+  try {
+    writeFileSync('policy.json', JSON.stringify({ checks: { verify_wait_seconds: 0 }, stages: [{ name: 'production', target_prefix: 'ISC_PRD' }], extras: { features: { git_deploy: true } } }));
+    git('add', '.'); git('commit', '-qm', 'one stage');
+    file('two'); git('add', '.'); git('commit', '-qm', 'a change');
+    const prd = { ISC_PRD_TENANT: 'acme-prod', ISC_PRD_BASE_URL: other.baseUrl, ISC_PRD_CLIENT_ID: 'x', ISC_PRD_CLIENT_SECRET: 'y' };
+    const p = await step('plan', { ...prd, ...range() });
+    assert.equal(p.code, 0, p.out);
+    assert.match(p.out, /Deployment plan CHG1 \S+ acme-prod/);
+    assert.equal(readFileSync('runs/commit', 'utf8').trim(), git('rev-parse', 'HEAD'), 'the next pipeline starts from here');
+    assert.equal((await step('approve', { ...prd, APPROVER: 'blake' })).code, 0);
+    const d = await step('deploy', { ...prd, DEPLOYER: 'casey' }); assert.equal(d.code, 0, d.out);
+    assert.deepEqual([env.prd.objects['TRANSFORM::Acme Git'], other.objects['TRANSFORM::Acme Git']?.object!.attributes.value], [undefined, 'two']);
+    const back = await step('rollback', { ...prd, DEPLOYER: 'casey', REASON: 'x', DELETE_ADDED: 'true' }); assert.equal(back.code, 0, back.out);
+    assert.equal(other.objects['TRANSFORM::Acme Git'], undefined);
+  } finally { await other.stop(); }
+});

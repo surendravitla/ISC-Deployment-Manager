@@ -94,6 +94,23 @@ test('Azure DevOps: what is new is counted from the run before this one', async 
   server.close();
 });
 
+test('GitLab: what is new is counted from the last pipeline that went well, by its deploy or its rollback', async () => {
+  const good = 'a'.repeat(40), back = 'b'.repeat(40), files: Record<string, string> = { deploy: `${good}\n`, rollback: back };
+  let asked = '';
+  const server = createServer((q, r) => { asked = q.url ?? ''; const job = new URL(asked, 'http://x').searchParams.get('job') ?? ''; r.statusCode = files[job] && q.headers['job-token'] === 'x' ? 200 : 404; r.end(files[job] ?? 'Not Found'); });
+  await new Promise<void>((d) => { server.listen(0, '127.0.0.1', d); });
+  const ask = (): Promise<string> => new Promise((done) => {
+    const p = spawn(process.execPath, [resolve(__dirname, '../../ci/gitlab/previous-commit.js')], { env: { ...process.env, CI_API_V4_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v4`, CI_PROJECT_ID: '7', CI_COMMIT_BRANCH: 'release/acme', CI_JOB_TOKEN: 'x' } });
+    let out = ''; p.stdout.on('data', (d) => { out += d; }); p.on('close', () => done(out));
+  });
+  assert.equal(await ask(), good);
+  assert.match(asked, /\/projects\/7\/jobs\/artifacts\/release%2Facme\/raw\/runs\/commit\?job=deploy$/);
+  delete files.deploy; assert.equal(await ask(), back, 'the last one was a rollback');
+  files.rollback = '<html>sign in</html>'; assert.equal(await ask(), '', 'no commit');
+  delete files.rollback; assert.equal(await ask(), '', 'the first pipeline');
+  server.close();
+});
+
 test('Jenkins, roll back: the script finds the deployment of the first tenant, of the second one, and the only one', { skip: process.platform === 'win32' }, () => {
   const written = /def ticket = sh\(returnStdout: true, script: '((?:\\.|[^'\\])*)'\)/.exec(file('jenkins/Jenkinsfile'))![1];
   const script = written.replace(/\\(.)/g, '$1'); // as Groovy hands it to the shell

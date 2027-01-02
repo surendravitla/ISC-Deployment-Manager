@@ -237,12 +237,12 @@ function optionalClient(prefix: string): IscClient | null {
   }
 }
 
-/** The target client of a run: its stage's prefix, or --target. */
+/** The target client of a run: its stage's prefix, or --target. Without a stage it is the first one of the rules, whatever its connection is called. */
 function targetOf(a: Args, policy: ReturnType<typeof loadPolicy>, run?: Run): IscClient {
   if (str(a, 'target')) return IscClient.fromEnv(str(a, 'target'));
   const stage = str(a, 'stage') || (run?.has('plan.json') ? run.load<Plan>('plan.json').stage : '') || '';
   const known = stagesOf(policy);
-  const st = known.find((x) => x.name === stage);
+  const st = stage ? known.find((x) => x.name === stage) : known[0];
   const client = IscClient.fromEnv(st?.target_prefix ?? 'ISC_DST');
   if (stage && !st) {
     // Never another tenant in its place: a stage the rules don't have would be written to the first one.

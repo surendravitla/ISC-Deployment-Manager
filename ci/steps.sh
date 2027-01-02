@@ -86,6 +86,7 @@ case "${1:-}" in
     if [ -n "${HEAD:-}" ]; then
       need BASE
       git -c core.quotePath=false diff --name-only "$BASE" "$HEAD" -- config > "$RUNS/changed.txt"
+      git rev-parse "$HEAD" > "$RUNS/commit"
       [ -s "$RUNS/changed.txt" ] || { echo "Nothing under config/ changed between $BASE and $HEAD, so there is nothing to deploy."; exit 0; }
       # Everyone who wrote part of it: none of them may approve it.
       git log --format='%ae%n%ce%n%an' "$BASE..$HEAD" | sort -u > "$RUNS/wrote.txt"
