@@ -599,9 +599,9 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 441 | Other targets with levels of their own | They need those, and Production its own | levels | Yes |
 | 442 | A level only for riskier changes | Asked for a delete, for changed access and from medium risk on, and the plan says why | levels | Yes |
 | 443 | The author approves | Never, whatever an older settings file says | levels, screens | Yes |
-| 444 | Nobody answers | A reminder after the hours in Settings, three at most | levels | Not yet |
+| 444 | Nobody answers | A reminder after the hours in Settings, three at most | levels | Yes |
 | 445 | An approval older than the days in Settings | Doesn't count any more, and the page says so | levels | Not yet |
-| 446 | The developer's notes in a pipeline | In the comment on the pull request and in the approver's email. Text from a commit is never read as part of the page | pipelineapp | Not yet |
+| 446 | The developer's notes in a pipeline | In the comment on the pull request and in the approver's email. Text from a commit is never read as part of the page | pipelineapp | Yes. The email by the automatic tests |
 | 447 | A delete, a connector rule, a connector file, an exception, a rename | A point that needs attention, and no approval of its own | levels, coverage, valuetable | Yes |
 | 448 | A pipeline with a point that has no note | Stops before the approval and names the point | pipelineapp | Yes |
 | 449 | A planned day | The approver reads the day and who starts it | levels | Not yet |
@@ -639,8 +639,8 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 481 | Many real objects at once, whose source, people and rules are new in the target | Each thing is said once: one line for an object and its entitlements, one for the passwords of a source, one for its rules, one for a missing owner | everyfeature | Yes |
 | 482 | Somebody is added in Settings by email address, display name or uid | The user name from SailPoint is saved, and the page says who was found. A name that several people have asks which one; a name nobody has is said | screens | Yes |
 | 483 | Three or more new groups in one deployment, or three or more sources whose connection fails already | The approver reads one line with all the names, and not one for each | reach | Yes |
-| 484 | Several objects need the same source that the target doesn't have | One line names the source and the objects that use it | priority | Not yet |
-| 485 | A source or workflow says which column or answer field fills which attribute, such as userName | It is not taken for a user name, an address or a password that is missing | coverage | Not yet |
+| 484 | Several objects need the same source that the target doesn't have | One line names the source and the objects that use it | priority | Yes |
+| 485 | A source or workflow says which column or answer field fills which attribute, such as userName | It is not taken for a user name, an address or a password that is missing | coverage | Yes |
 | 486 | Jenkins, GitLab or Azure DevOps: the run of a change failed, and only the faulty file is corrected | The next run takes the whole change along, and not only the corrected file | pipelinefiles | Yes. GitLab |
 | 487 | A deployer, an author or somebody who may only look opens the start page | No button and no page that the server would refuse | screens | Yes |
 | 488 | An owner is found in the target only by the employee number, and the names differ | The plan says who becomes who, so that the developer can choose somebody else | evidence | Yes |
@@ -649,19 +649,20 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 491 | A deployment is rolled back from the pipeline, and then another change is merged | The next plan has only the new change, and not what was rolled back. A change whose run had failed still comes along | pipelinefiles | Yes. GitLab |
 | 492 | policy.json changes in a commit of its own, and a change of objects follows | The new rules count at once, also when the commits were merged as one | steps | Yes. Azure DevOps |
 | 493 | A pipeline whose connection has no tenant, client id or secret | One message names everything that is missing and where to enter it | steps | Yes |
-| 494 | An owner who is not in the target, in a pipeline | It is said once, and no note is asked for it | pipelineapp | Not yet |
-| 495 | An identity profile's priority is taken by another profile between the plan and the deployment | It gets the next free priority, and the activity says so | forum | Not yet |
-| 496 | Earlier versions of one object, with hundreds of deployments | Everybody else can go on working while they are looked up | versions | Not yet |
-| 497 | A plan with nothing to deploy | Said once. Nothing to fix, to leave out or to approve is shown | screens | Not yet |
-| 498 | People lose a role outside the deployment because a value changes | The numbers under Who is affected and the risk count them | secondlist | Not yet |
-| 499 | A profile and its transforms change the same people | They are named once, and All objects in the panel counts each of them once | buttons | Not yet |
-| 500 | An entitlement is missing in the source the object names, and other sources have one with that name | Only the missing one is said | analysis | Not yet |
-| 501 | Rollback, and the earlier owner of a changed object is gone from SailPoint | The owner stays, the rest of the object and everything else goes back, and the page says so | rollbackpart | Not yet |
+| 494 | An owner who is not in the target, in a pipeline | It is said once, and no note is asked for it | pipelineapp | Yes |
+| 495 | An identity profile's priority is taken by another profile between the plan and the deployment | It gets the next free priority, and the activity says so | forum | Yes |
+| 496 | Earlier versions of one object, with hundreds of deployments | Everybody else can go on working while they are looked up | versions | Yes |
+| 497 | A plan with nothing to deploy | Said once. Nothing to fix, to leave out or to approve is shown | screens | Yes |
+| 498 | People lose a role outside the deployment because a value changes | The numbers under Who is affected and the risk count them | secondlist | Yes |
+| 499 | A profile and its transforms change the same people | They are named once, and All objects in the panel counts each of them once | buttons | Yes |
+| 500 | An entitlement is missing in the source the object names, and other sources have one with that name | Only the missing one is said | analysis | Yes |
+| 501 | Rollback, and the earlier owner of a changed object is gone from SailPoint | The owner stays, the rest of the object and everything else goes back, and the page says so | rollbackpart | Yes |
 | 502 | Rollback, and SailPoint refuses one object | The others go back. That one is named with SailPoint's reason | rollbackpart | Not yet |
-| 503 | A rollback stops part-way | The page says what SailPoint answered, and that rolling back again goes on with what is left | rollbackpart | Not yet |
-| 504 | A password policy that names a hundred sources is planned | Their connections are not tested, and the plan doesn't take longer | analysis | Not yet |
+| 503 | A rollback stops part-way | The page says what SailPoint answered, and that rolling back again goes on with what is left | rollbackpart | Yes |
+| 504 | A password policy that names a hundred sources is planned | Their connections are not tested, and the plan doesn't take longer | analysis | Yes |
 | 505 | A workflow with an approval step that was saved before SailPoint filled in where the request comes from | The check after the deployment passes, and planned again there is nothing to deploy | approvalstep | Not yet |
 | 506 | A person stands in a workflow by id, and the user name has other capitals in the other tenant | No change | approvalstep | Not yet |
-| 507 | A step of a workflow where no parameter was chosen | No parameter is called missing | everyfeature | Not yet |
-| 508 | The name in production begins with the name of the sandbox, such as HR and HR PROD | Nothing is asked where the new name stands already, and the object can be deleted | names | Not yet |
-| 509 | Deploy held-back objects, and the object has another name in production | The sandbox is asked by the name it has there, and the object is deployed | names | Not yet |
+| 507 | A step of a workflow where no parameter was chosen | No parameter is called missing | everyfeature | Yes |
+| 508 | The name in production begins with the name of the sandbox, such as HR and HR PROD | Nothing is asked where the new name stands already, and the object can be deleted | names | Yes |
+| 509 | Deploy held-back objects, and the object has another name in production | The sandbox is asked by the name it has there, and the object is deployed | names | Yes |
+| 510 | A workflow that a person starts from the Launchpad, or one with an event the app has no words for | The plan says it in words, without the id of the workflow | analysis | Not yet |

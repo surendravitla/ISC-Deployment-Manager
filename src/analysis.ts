@@ -944,23 +944,24 @@ const EVENTS: [RegExp, string][] = [
   [/identity-deleted/, 'an identity is deleted'],
   [/account-aggregation-completed|aggregation/, 'an account aggregation finishes'],
   [/form-submitted/, 'a person submits a form'],
+  [/interactive-process-launched/, 'a person starts it from the Launchpad'],
   [/access-request/, 'an access request is submitted or decided'],
   [/certification/, 'a certification campaign event happens'],
   [/provisioning/, 'provisioning completes'],
   [/source/, 'a source changes'],
 ];
 
-function describeTrigger(t: any): string {
+export function describeTrigger(t: any): string {
   const type = String(t?.type ?? '').toUpperCase();
   const a = t?.attributes ?? {};
   if (type === 'SCHEDULED') { const words = a.cronString ? scheduleInWords(String(a.cronString), a.timeZone ? String(a.timeZone) : undefined) : null; return words ? words.charAt(0).toUpperCase() + words.slice(1) : 'On a schedule'; }
   if (type === 'EXTERNAL') return 'When an external system calls it (API trigger)';
   if (type === 'REQUEST_RESPONSE' || type === 'FORM') return 'When a person submits a form or request';
   const id = String(a.id ?? '');
-  const what = EVENTS.find(([re]) => re.test(id))?.[1] ?? (id || 'an event');
+  const what = EVENTS.find(([re]) => re.test(id))?.[1] ?? (id ? `the event "${id.replace(/^idn:/, '').replace(/[-_:]+/g, ' ')}" happens` : 'an event happens');
   const given = a['filter.$'] ?? a.filter;
-  // Which form it is: an id that says nothing to a reader.
-  const filter = /^\$\[\?\(@\.formDefinitionId == '[0-9a-f-]{36}'\)\]$/i.test(String(given ?? '')) ? '' : given;
+  // Which form or which workflow it is: an id that says nothing to a reader.
+  const filter = /^\$\[\?\(@\.(?:formDefinitionId|workflowId) == '[0-9a-f-]{36}'\)\]$/i.test(String(given ?? '')) ? '' : given;
   return `When ${what}${filter ? `, if ${filter}` : ''}`;
 }
 

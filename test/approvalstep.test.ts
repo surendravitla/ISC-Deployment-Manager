@@ -1,6 +1,7 @@
 /** What SailPoint writes into a workflow by itself is no change, and a person is the same whatever the capitals of the user name. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { describeTrigger } from '../src/analysis';
 import { compareForDeploy } from '../src/drift';
 import { normalize } from '../src/spconfig';
 import { item } from '../src/testing/fakeTenant';
@@ -18,4 +19,11 @@ test('the approval step of a workflow: what SailPoint fills in is no change, and
   assert.deepEqual(changes(doc({ ...mine, approvalTimeout: 5 }, { id: A, name: 'Avery.Acme' }), doc(there, { id: B, name: 'avery.acme' })).map((c) => c.path), ['definition.steps.Loop.attributes.steps.Ask.attributes.approvalTimeout']);
   assert.deepEqual(changes(doc(mine, { id: A, name: 'Avery.Acme' }), doc(there, { id: B, name: 'riley.acme' })).map((c) => c.path), ['definition.steps.Loop.attributes.steps.Ask.attributes.reviewers[0].identityId']);
   assert.equal(changes(doc({ ...mine, 'requestedFor.$': '$.hTTPRequest.body.id' }, { id: A, name: 'Avery.Acme' }), doc(there, { id: B, name: 'avery.acme' })).length, 1);
+});
+
+test('when a workflow runs is said in words, without ids', () => {
+  const when = (id: string, filter?: string) => describeTrigger({ type: 'EVENT', attributes: { id, ...(filter ? { 'filter.$': filter } : {}) } });
+  assert.equal(when('idn:interactive-process-launched', "$[?(@.workflowId == '753fb4c9-1491-4ffc-9923-ff3079fb4f1b')]"), 'When a person starts it from the Launchpad');
+  assert.equal(when('idn:form-submitted', "$[?(@.formDefinitionId == '753fb4c9-1491-4ffc-9923-ff3079fb4f1b')]"), 'When a person submits a form');
+  assert.equal(when('idn:outlier-detected'), 'When the event "outlier detected" happens');
 });
