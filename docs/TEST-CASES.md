@@ -660,3 +660,6 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 502 | Rollback, and SailPoint refuses one object | The others go back. That one is named with SailPoint's reason | rollbackpart | Not yet |
 | 503 | A rollback stops part-way | The page says what SailPoint answered, and that rolling back again goes on with what is left | rollbackpart | Not yet |
 | 504 | A password policy that names a hundred sources is planned | Their connections are not tested, and the plan doesn't take longer | analysis | Not yet |
+| 505 | A workflow with an approval step that was saved before SailPoint filled in where the request comes from | The check after the deployment passes, and planned again there is nothing to deploy | approvalstep | Not yet |
+| 506 | A person stands in a workflow by id, and the user name has other capitals in the other tenant | No change | approvalstep | Not yet |
+| 507 | A step of a workflow where no parameter was chosen | No parameter is called missing | everyfeature | Not yet |

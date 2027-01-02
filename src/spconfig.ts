@@ -56,6 +56,12 @@ export function isRunState(key: string): boolean {
   return key === 'cloudCacheUpdate' || key === 'identityCount' || key === 'identityExceptionReportReference' || /deltatoken$/i.test(key);
 }
 
+/**
+ * In the approval step of a workflow SailPoint fills in by itself where the request comes from ("requestedFor.$": "$.trigger.requestedFor")
+ * and the times of the reminders as a cron text. A workflow saved before SailPoint did that has none of them.
+ */
+const filledIn = (k: string, v: unknown): boolean => k === 'reminderFrequency_cronString' || (/^[A-Za-z]+\.\$$/.test(k) && typeof v === 'string' && /^\$\.trigger\.[A-Za-z]+$/.test(v));
+
 /** Settings SailPoint adds to a source some time after it was made, when it first checks its connection. */
 const ADDED_LATER = ['healthCheckTimeout'];
 
@@ -417,6 +423,7 @@ export function normalize(doc: ExportDoc, known: SpItem[] = doc.objects ?? [], t
   const authored = (v: any): any => {
     if (Array.isArray(v)) { const list = v.map(authored); ordered.add(list); return list; }
     if (!v || typeof v !== 'object') return named(v);
+    if (v.actionId === 'sp:access-request-approval' && v.attributes && typeof v.attributes === 'object') v = { ...v, attributes: Object.fromEntries(Object.entries(v.attributes).filter(([k, x]) => !filledIn(k, x))) };
     const isId = (x: unknown) => typeof x === 'string' && /^(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{32})$/i.test(x);
     const made = Object.fromEntries(Object.entries(v).filter(([k, x]) => !(k === 'id' && isId(x) && typeof v.name === 'string' && v.name) && !(k === 'sourceId' && typeof v.sourceName === 'string' && v.sourceName)).map(([k, x]) => [k, authored(x)]));
     const vals = Object.values(made);

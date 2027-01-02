@@ -78,7 +78,9 @@ function diff(a: unknown, b: unknown, path = ''): Change[] {
     }
     return out;
   }
-  return stable(a) === stable(b) ? [] : [{ path: path || '(root)', left: a ?? null, right: b ?? null }];
+  // A person whose id stands in a text or a field by itself is shown by the user name, and that one has other capitals in another tenant.
+  const person = (v: unknown): string => stable(v).replace(/IDENTITY::[^"',;)\]}<>]+/g, (x) => x.toLowerCase());
+  return stable(a) === stable(b) || (typeof a === 'string' && typeof b === 'string' && a.includes('IDENTITY::') && person(a) === person(b)) ? [] : [{ path: path || '(root)', left: a ?? null, right: b ?? null }];
 }
 
 function looksNonEmployee(o: Record<string, any>): boolean {
