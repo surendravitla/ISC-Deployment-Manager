@@ -355,6 +355,8 @@ rollback:
           require("fs").writeFileSync("deploy.zip", Buffer.from(await r.arrayBuffer()));
         }).catch((e) => { console.error(e.message); process.exit(1); });'
       python3 -m zipfile -e deploy.zip . && rm deploy.zip
+      # What is new is still counted from the last pipeline that went well, also after a rollback of an older one.
+      last="$(node .iscdm/ci/gitlab/previous-commit.js 2>/dev/null)"; [ -z "$last" ] || echo "$last" > runs/commit
       export TICKET="$(basename "$(dirname "$(ls runs/*/plan.json | head -1)")")"
       [ ! -f runs/last ] || TICKET="$(cat runs/last)"
       REPOSITORY="$CI_PROJECT_URL" DEPLOYER="$GITLAB_USER_LOGIN" sh .iscdm/ci/steps.sh rollback

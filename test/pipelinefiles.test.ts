@@ -129,6 +129,17 @@ test('GitLab: what is new is counted from the last pipeline that went well, by i
   server.close();
 });
 
+test('Jenkins: what is new is counted from the files of the last build that went well, not from a rollback', { skip: process.platform === 'win32' }, () => {
+  const written = /# What the last build that went well[\s\S]*?export BASE MERGED=yes.*\n/.exec(file('jenkins/Jenkinsfile'))![0];
+  const dir = mkdtempSync(join(tmpdir(), 'iscdm-jb-')), git = (...a: string[]) => execFileSync('git', ['-c', 'user.name=a', '-c', 'user.email=a@acme.example', ...a], { cwd: dir, encoding: 'utf8' }).trim();
+  git('init', '-q'); const made = ['deployed', 'its build failed', 'the next'].map((m) => { git('commit', '-q', '--allow-empty', '-m', m); return git('rev-parse', 'HEAD'); });
+  const base = () => execFileSync('sh', ['-c', `set -eu\nHEAD="$(git rev-parse HEAD)"\n${written}echo "$BASE"`], { cwd: dir, encoding: 'utf8', env: { ...process.env, GIT_PREVIOUS_SUCCESSFUL_COMMIT: made[1], GIT_PREVIOUS_COMMIT: made[1] } }).trim();
+  assert.equal(base(), made[1], 'a build of an older version kept no commit');
+  mkdirSync(join(dir, '.last/runs'), { recursive: true }); writeFileSync(join(dir, '.last/runs/commit'), `${made[0]}\n`);
+  assert.equal(base(), made[0], 'rolled back after the failed one, which comes along');
+  rmSync(dir, { recursive: true, force: true });
+});
+
 test('Jenkins, roll back: the script finds the deployment of the first tenant, of the second one, and the only one', { skip: process.platform === 'win32' }, () => {
   const written = /def ticket = sh\(returnStdout: true, script: '((?:\\.|[^'\\])*)'\)/.exec(file('jenkins/Jenkinsfile'))![1];
   const script = written.replace(/\\(.)/g, '$1'); // as Groovy hands it to the shell

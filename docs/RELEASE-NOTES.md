@@ -214,7 +214,7 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   approve in the app, then press "Go on" in the build.
 - **Pipelines with no approval asked for.** With `APPROVE_IN` set to `app` and 0 approvals in both the app and policy.json, the pipeline stopped. It deploys now.
 - **A change whose pipeline failed was left out.** On GitLab, Jenkins and Azure DevOps the next pipeline planned only its own push, and the
-  change of the failed one never reached the tenant. It comes along now. GitLab says so in the log when it finds no earlier pipeline to count from.
+  change of the failed one never reached the tenant. It comes along now, also when something was rolled back in between. GitLab says so in the log when it finds no earlier pipeline to count from.
 - **A pipeline with one tenant.** It always used the connection `ISC_DST`, also when `policy.json` names another one. It uses the one from policy.json now.
 - **Rules merged on their own.** When changes were merged as one commit, without a merge commit, rules in policy.json that were merged
   before still didn't count until something else was deployed. They count at once now. A change still can't bring looser rules for itself.

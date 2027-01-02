@@ -24,6 +24,11 @@
 // Plugins: Pipeline, Git, Credentials Binding, Copy Artifact. Node.js 22 or later, git and unzip on the agent.
 
 def app = { String step -> sh "sh .iscdm/ci/steps.sh ${step}" }
+// The files of the last build that went well name the commit it was made for.
+def lastCommit = { ->
+  sh 'rm -rf .last'
+  copyArtifacts(projectName: env.JOB_NAME, selector: lastSuccessful(), filter: 'runs/commit', target: '.last', optional: true)
+}
 def files = { all -> withCredentials((env.ISCDM_APP_URL ? [string(credentialsId: 'iscdm-app-key', variable: 'ISCDM_APP_KEY')] : []) + [
   string(credentialsId: 'isc-dst-client-id', variable: 'ISC_DST_CLIENT_ID'),
   string(credentialsId: 'isc-dst-client-secret', variable: 'ISC_DST_CLIENT_SECRET'),
@@ -98,6 +103,7 @@ pipeline {
         script {
           files { withEnv(["EXCEPTION=${params.EXCEPTION ?: ''}"]) {
             if (env.FROM_GIT) {
+              lastCommit()
               withEnv(["TICKET=${env.RUN_TICKET}"]) {
                 sh '''
                   set -eu
@@ -106,7 +112,8 @@ pipeline {
                   # commits merged without a merge commit are one change.
                   if [ -n "$DEPLOYS" ]; then
                     # What the last build that went well was made for: a change whose build failed is not deployed yet, so it comes along.
-                    BASE="$HEAD^1"; before="${GIT_PREVIOUS_SUCCESSFUL_COMMIT:-${GIT_PREVIOUS_COMMIT:-none}}"
+                    # A rollback that went well deployed nothing new, so its files name the commit from before it.
+                    BASE="$HEAD^1"; before="$(cat .last/runs/commit 2>/dev/null || echo "${GIT_PREVIOUS_SUCCESSFUL_COMMIT:-${GIT_PREVIOUS_COMMIT:-none}}")"
                     [ "$before" = "$HEAD" ] || ! git merge-base --is-ancestor "$before" "$HEAD" 2>/dev/null || BASE="$before"
                     export BASE MERGED=yes BEFORE="${GIT_PREVIOUS_COMMIT:-}"
                   else export BASE="$(git merge-base "origin/$MAIN_BRANCH" HEAD)"; fi
@@ -178,6 +185,9 @@ pipeline {
         script {
           if (!(params.DEPLOYMENT ==~ /\d+/)) { error('DEPLOYMENT is the number of the build that deployed.') }
           copyArtifacts(projectName: env.JOB_NAME, selector: specific(params.DEPLOYMENT), filter: 'runs/**')
+          // What is new is still counted from the last build that went well, also after a rollback of an older one.
+          lastCommit()
+          sh 'if [ -f .last/runs/commit ]; then cp .last/runs/commit runs/commit; fi'
           def who = input(message: "Roll back build ${params.DEPLOYMENT}?", ok: 'Roll back', submitter: env.DEPLOYERS, submitterParameter: 'DEPLOYER')
           def ticket = sh(returnStdout: true, script: 'if [ "$STAGE" = first ]; then ls runs/*/plan.json | xargs -n1 dirname | xargs -n1 basename | awk "{ print length, \\$0 }" | sort -n | head -1 | cut -d" " -f2-; elif [ -n "$STAGE" ]; then basename "$(ls -d runs/*-"$STAGE")"; else cat runs/last 2>/dev/null || basename "$(dirname "$(ls runs/*/plan.json | head -1)")"; fi').trim()
           files { withEnv(["TICKET=${ticket}", "DEPLOYER=${who}", "REASON=${params.REASON ?: 'Rolled back from the pipeline'}", "DELETE_ADDED=${params.DELETE_ADDED}", "UNDO_LATER=${params.UNDO_LATER}", "ROLL_BACK_ONLY=${params.ROLL_BACK_ONLY ?: ''}"]) { app('rollback') } }
