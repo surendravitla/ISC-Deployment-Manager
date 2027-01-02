@@ -102,6 +102,9 @@ export function plainError(text: string): string {
   try {
     const j = JSON.parse(m[3]);
     said = String(j.detailMessage ?? j.messages?.[0]?.text ?? j.message ?? j.error ?? '');
+    // "Please fix the following validation errors": what is wrong stands beside it.
+    const each = j.details && typeof j.details === 'object' && !Array.isArray(j.details) ? Object.values(j.details).filter((x): x is string => typeof x === 'string' && !!x.trim()) : [];
+    if (each.length) said = each.slice(0, 3).join(' ');
   } catch { said = /"(?:detailMessage|text|message)":"((?:[^"\\]|\\.)*)/.exec(m[3])?.[1] ?? ''; }
   return plainKeys(`${m[1].replace(/^(\S+::[^:]+: )?(.*)$/, '$2')}: SailPoint answered with an error (HTTP ${m[2]})${said ? `: ${said}` : '.'}`);
 }

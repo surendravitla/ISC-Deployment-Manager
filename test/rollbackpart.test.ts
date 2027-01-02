@@ -11,6 +11,7 @@ import { clearGroupCache } from '../src/roles';
 import { Run } from '../src/run';
 import { item } from '../src/testing/fakeTenant';
 import { main } from '../src/cli';
+import { plainError } from '../src/words';
 import { Env, cli, setup } from './helpers';
 
 let env: Env;
@@ -171,6 +172,7 @@ test('somebody who owned an object is gone: the owner stays, the rest of it and 
   assert.deepEqual([has('ROLE::Acme Owned').description, has('ROLE::Acme Owned').owner.name, value('One'), value('Three')], ['old', 'here.now', 'old', undefined]);
   const said = new Map(d.rollback.notPutBack.map((x: any) => [x.key, x.reason]));
   assert.match(String(said.get('ROLE::Acme Owned')), /the owner stays here\.now\. SailPoint doesn't accept the earlier owner, left\.long\.ago, any more/);
+  assert.equal(plainError('ROLE::Acme: Update role Acme -> HTTP 400: {"message":"Please fix the following validation errors before updating","details":{"Error 1":"Provided identity is either invalid or not found."}}'), 'Update role Acme: SailPoint answered with an error (HTTP 400): Provided identity is either invalid or not found.');
   assert.match(String(said.get('ROLE::Acme Refused')), /^It stays as this deployment left it\. SailPoint refused the earlier version: /);
   assert.ok(!d.rollback.restored.includes('ROLE::Acme Owned') && d.rollback.restored.includes('TRANSFORM::One'), d.rollback.restored.join());
 });
