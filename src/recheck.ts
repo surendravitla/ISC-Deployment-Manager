@@ -74,7 +74,7 @@ function moreAccess(p: Plan, now: Plan): (Recheck['worse'][number] & { key: stri
  * counted otherwise by now.
  */
 export function stillSo(p: Plan, lines: string[]): string[] {
-  const now = new Set([...points(p, []).map((x) => plainKeys(said(x))), ...(p.blockers ?? []).map(plainKeys)].map(same));
+  const now = new Set([...points(p, []).flatMap((x) => [plainKeys(said(x)), ...(x.id?.startsWith('nearly-there:') ? [onlyWhat(cameLater(x.key!, x.text, p.target) ?? '')] : [])]), ...(p.blockers ?? []).map(plainKeys)].map(same));
   const count = (t: string) => { const m = /^([\d,]+) (?:person|people) (get|lose)s? (.+)\.$/.exec(t); return m ? { n: Number(m[1].replace(/,/g, '')), what: `${m[2]} ${m[3]}`.replace(/^loses /, 'lose ') } : null; };
   const today = new Map(peopleRows(p).map((t) => [count(t)?.what, t]));
   return lines.flatMap((l) => {
@@ -85,6 +85,8 @@ export function stillSo(p: Plan, lines: string[]): string[] {
     return !t || !more(before.n, n) ? [] : [t === then ? l : [was, `Now: ${t}`].join('\n')];
   });
 }
+/** What happened, without what its developer does about it: that is done once it is planned again. */
+export const onlyWhat = (t: string): string => t.replace(/ If it is the same one, [\s\S]*$/, '');
 /** "12 people get the role A", for everything whose people were counted. */
 const accessWords = (key: string, k: 'gained' | 'lost', n: number): string => `${n.toLocaleString('en-US')} ${n === 1 ? 'person' : 'people'} ${k === 'gained' ? (n === 1 ? 'gets' : 'get') : n === 1 ? 'loses' : 'lose'} the ${key.startsWith('ROLE::') ? 'role' : 'access profile'} ${key.split('::').slice(1).join('::')}.`;
 /** A point that only says how many people get or lose access: the numbers and the reason are said once, with the role. */

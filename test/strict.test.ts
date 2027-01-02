@@ -77,7 +77,12 @@ test('levels that can not be finished are not saved for Production; for other ta
   const un = (x: string) => v.unknownPeople.find((u: { given: string }) => u.given === x);
   assert.deepEqual([un('jordan'), un('sam')], [{ given: 'jordan', is: null }, undefined]);
   env.prd.addIdentity('id-uid', 'j.doe', 'Employees', { name: 'j.doe' }); env.prd.identities['id-uid'].attributes = { uid: '4711' };
-  assert.deepEqual(await nobodyHas(IscClient.fromEnv('ISC_DST'), ['4711', 'J.Doe', '47']), [{ given: '4711', is: 'j.doe' }, { given: '47', is: null }]);
+  assert.deepEqual(await nobodyHas(IscClient.fromEnv('ISC_DST'), ['4711', 'J.Doe', '47']), [{ given: '4711', is: 'j.doe', full: 'j.doe' }, { given: '47', is: null }]);
+  for (const x of ['k.doe', 'l.doe']) env.prd.addIdentity(`id-${x}`, x, 'Employees', { name: x, displayName: 'Kim Doe' });
+  env.prd.identities['id-k.doe'].attributes = { email: 'kim@acme.example' };
+  assert.deepEqual(await nobodyHas(IscClient.fromEnv('ISC_DST'), ['kim@acme.example', 'Kim Doe']), [{ given: 'kim@acme.example', is: 'k.doe', by: 'email', full: 'Kim Doe' }, { given: 'Kim Doe', is: null, by: 'display', choose: ['k.doe', 'l.doe'] }]);
+  const named = await save(boss('ann'), (s) => { s.people.viewers.users = ['alex', 'kim@acme.example', 'Kim Doe', 'k.doe']; });
+  assert.deepEqual([named.status, named.body.settings.people.viewers.users, named.body.meant], [200, ['alex', 'k.doe', 'Kim Doe'], [{ given: 'kim@acme.example', is: 'k.doe', full: 'Kim Doe' }]], named.body.error);
   assert.deepEqual([v.levelProblems.production, /needs 2 approvals, and only 1 person can give one/.test(v.levelProblems.others), v.strictRules], [null, true, false]);
 });
 
