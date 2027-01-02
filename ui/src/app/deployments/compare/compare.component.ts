@@ -32,6 +32,8 @@ export class CompareComponent implements OnInit {
 
   readonly error = signal('');
   readonly busy = signal('');
+  /** The tenants have been read: before that nobody knows how many there are. */
+  readonly read = signal(false);
   readonly tenants = signal<{ prefix: string; tenant: string }[]>([]);
   readonly left = signal('');
   readonly right = signal('');
@@ -82,10 +84,12 @@ export class CompareComponent implements OnInit {
 
   async ngOnInit(): Promise<void> {
     try {
-      const [tenants, last] = await Promise.all([this.api.tenantsToCompare(), this.api.comparison(), this.readNames()]);
-      this.tenants.set(tenants);
+      // The names of every object the app has a copy of take longer: the two tenants don't wait for them.
+      const names = this.readNames(), [tenants, last] = await Promise.all([this.api.tenantsToCompare(), this.api.comparison()]);
+      this.tenants.set(tenants); this.read.set(true);
       this.left.set(tenants[0]?.prefix ?? ''); this.right.set(tenants[1]?.prefix ?? '');
       this.result.set(last);
+      await names;
     } catch (e) { this.error.set((e as Error).message); }
     const key = this.route.snapshot.queryParamMap.get('object');
     if (key?.includes('::')) { this.typed.set(!this.known().includes(key)); this.type.set(key.split('::')[0]); this.name.set(key.split('::').slice(1).join('::')); await this.find(); }

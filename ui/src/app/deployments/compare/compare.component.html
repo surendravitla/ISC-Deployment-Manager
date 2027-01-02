@@ -18,7 +18,7 @@
         <label class="field"><span>With this one</span><select [ngModel]="right()" (ngModelChange)="right.set($event)">@for (t of tenants(); track t.prefix) { <option [value]="t.prefix">{{ t.tenant }}</option> }</select></label>
         <button class="btn btn-primary" type="button" (click)="compare()" [disabled]="!!busy() || !left() || left() === right()"><app-icon name="compare" />Compare</button>
       </div>
-      @if (tenants().length < 2) { <p class="quiet">The app needs a connection to at least two tenants for this. An admin adds them under Settings, Connections.</p> }
+      @if (read() && tenants().length < 2) { <p class="quiet">The app needs a connection to at least two tenants for this. An admin adds them under Settings, Connections.</p> }
       @if (result(); as r) {
         <p class="quiet"><strong>Last compared: {{ when(r.at) }}</strong>{{ r.by === 'automatic' ? ', automatically' : ' by ' + r.by }}. {{ r.left }} and {{ r.right }}: {{ r.same | number }} objects are the same.</p>
         <div class="actions" role="group" aria-label="Which differences">

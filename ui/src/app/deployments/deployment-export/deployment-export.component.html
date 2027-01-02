@@ -103,7 +103,7 @@
           <label class="field"><span>From</span><select [ngModel]="side()" (ngModelChange)="choose($event)">
             @for (t of tenants(); track t.id) { <option [value]="t.id">{{ t.name }}</option> }</select></label>
           <label class="field"><span>Objects</span><select [ngModel]="which()" (ngModelChange)="which.set($event)">
-            <option value="changed" [disabled]="!changedKeys().length || side() !== 'source'">Different in the last comparison ({{ changedKeys().length }})</option><option value="all">Everything</option></select></label>
+            <option value="changed" [disabled]="!changedKeys().length || side() !== 'source'">Different in the last comparison{{ scan() ? ' (' + changedKeys().length + ')' : '' }}</option><option value="all">Everything</option></select></label>
           <p class="quiet small">Nothing is written to the Git folder until you save. Secrets are never written. Ids, dates and other values SailPoint sets itself are left out and fields are always in the same order, so files only change when the configuration does.</p>
         </div>
       </section>
