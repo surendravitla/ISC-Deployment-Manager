@@ -50,3 +50,16 @@ test('the same caution about many objects is said once, with how many and some o
   const lines = linesOnce([...keys.slice(0, 5).map((k) => `${k}: only acme has x. It stays.`), 'a line of its own'], keys);
   assert.deepEqual([lines.length, lines[0].slice(0, 9), /For each of them: only acme has x/.test(lines[0]), lines[1]], [2, '5 objects', true, 'a line of its own']);
 });
+
+test('cautions of one kind that differ only in where it stands are one line, with the place for each object', () => {
+  const end = 'SailPoint does not export secrets. Enter them again in acme after the deployment.';
+  const wf = (n: number, steps: string) => ({ id: `secrets:WORKFLOW::W${n}`, key: `WORKFLOW::W${n}`, text: `WORKFLOW::W${n} has ${steps.includes(',') ? '2 fields that hold secrets' : 'a field that holds a secret'} (${steps}). ${end}` });
+  const all = [wf(1, 'steps.A.x'), wf(2, 'steps.B.x, steps.C.x'), wf(3, 'steps.D.x'), wf(4, 'steps.E.x')];
+  const [one, ...more] = saidOnce(all);
+  assert.deepEqual([more.length, one.text, one.keys!.length], [0, `4 workflows have fields that hold secrets. ${end} WORKFLOW::W1: steps.A.x; WORKFLOW::W2: steps.B.x, steps.C.x; WORKFLOW::W3: steps.D.x; WORKFLOW::W4: steps.E.x.`, 4]);
+  assert.equal(saidOnce(all.slice(0, 3)).length, 3);
+  const api = (n: number) => `WORKFLOW::W${n} calls the Beta, V3 or a yearly API (/v3/x${n}) in step "S${n}". SailPoint switches them off.`;
+  assert.deepEqual(linesOnce([1, 2, 3, 4].map(api), [1, 2, 3, 4].map((n) => `WORKFLOW::W${n}`)), ['4 workflows call the Beta, V3 or a yearly API. SailPoint switches them off. WORKFLOW::W1: /v3/x1 in step "S1"; WORKFLOW::W2: /v3/x2 in step "S2"; WORKFLOW::W3: /v3/x3 in step "S3"; WORKFLOW::W4: /v3/x4 in step "S4".']);
+  const own = (n: number) => ({ id: `same-values:WORKFLOW::W${n}`, key: `WORKFLOW::W${n}`, text: `WORKFLOW::W${n} is new in acme. It still has the sandbox value for definition.url (https://x${n}.acme.example/a). If acme needs a different value, enter it under Settings, Values per tenant, then plan again.` });
+  assert.match(saidOnce([1, 2, 3, 4].map(own))[0].text, /^4 objects are new in acme and still have values of the sandbox\. If acme needs a different value, enter it under Settings, Values per tenant, then plan again\. WORKFLOW::W1: definition\.url \(https:\/\/x1\.acme\.example\/a\); /);
+});

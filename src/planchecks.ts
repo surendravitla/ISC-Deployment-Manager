@@ -36,10 +36,36 @@ export const oddNames = (items: SpItem[]): Caution[] => items.flatMap((it) => {
 });
 
 const SAME = 4;
+/** Cautions of one kind that differ only in where it stands: said once, with the place for each object. */
+const ONE_KIND: { is: RegExp; /** What has to be the same. */ same: number[]; /** What is said of each object. */ each: (m: RegExpExecArray) => string; say: (m: RegExpExecArray, n: string, list: string) => string }[] = [
+  { is: /^ calls (.+?) \((\/.+?)\) in (steps? ".+?")\. (.+)$/s, same: [1, 4], each: (m) => `${m[2]} in ${m[3]}`, say: (m, n, list) => `${n} workflows call ${m[1]}. ${m[4]} ${list}.` },
+  { is: /^ has (?:a field that holds a secret|\d+ fields that hold secrets) \((.+?)\)\. (.+)$/s, same: [2], each: (m) => m[1], say: (m, n, list) => `${n} workflows have fields that hold secrets. ${m[2]} ${list}.` },
+  { is: /^ is new in (.+?)\. It still has the sandbox value for (.+)\. ((?:If|Enter) .+)$/s, same: [1, 3], each: (m) => m[2], say: (m, n, list) => `${n} objects are new in ${m[1]} and still have values of the sandbox. ${m[3]} ${list}.` },
+  { is: /^ has the web address of another tenant in it, (.+?) \((.+?)\)\. It is not changed, so in (.+?) it will still go to .+$/s, same: [3], each: (m) => `${m[1]} in ${m[2]}`,
+    say: (m, n, list) => `${n} objects have the web address of another tenant in them. It is not changed, so in ${m[3]} they will still go there. Correct it if that is wrong. ${list}.` },
+];
+const LISTED = 20;
+function onePerKind(cautions: Caution[]): Caution[] {
+  const kindOf = (c: Caution) => {
+    if (!c.key || c.keys || !c.text.startsWith(c.key)) return null;
+    for (const [i, kind] of ONE_KIND.entries()) { const m = kind.is.exec(c.text.slice(c.key.length)); if (m) return { kind, m, sig: [i, ...kind.same.map((n) => m[n])].join('|') }; }
+    return null;
+  };
+  const groups = new Map<string, Caution[]>(), done = new Set<string>();
+  for (const c of cautions) { const k = kindOf(c); if (k) groups.set(k.sig, [...(groups.get(k.sig) ?? []), c]); }
+  return cautions.flatMap((c) => {
+    const k = kindOf(c), all = k ? groups.get(k.sig)! : [];
+    if (!k || all.length < SAME) return [c];
+    if (done.has(k.sig)) return [];
+    done.add(k.sig);
+    const list = all.slice(0, LISTED).map((x) => `${x.key}: ${k.kind.each(kindOf(x)!.m)}`).join('; ') + (all.length > LISTED ? `; and ${all.length - LISTED} more` : '');
+    return [{ ...c, id: `${c.id}:${all.length}`, keys: all.map((x) => x.key), text: k.kind.say(k.m, all.length.toLocaleString('en-US'), list) }];
+  });
+}
 /** The same words about four objects or more are said once, with their names: three hundred lines are read by nobody. */
 export function saidOnce(every: Caution[]): Caution[] {
   // An object with the name of the sandbox is there and a second one is made: said by the names already, and not again by its content.
-  const twice = new Set(every.filter((c) => c.id.startsWith('name-twice:')).map((c) => c.key)), cautions = every.filter((c) => !(c.id.startsWith('renamed:') && twice.has(c.key)));
+  const twice = new Set(every.filter((c) => c.id.startsWith('name-twice:')).map((c) => c.key)), cautions = onePerKind(every.filter((c) => !(c.id.startsWith('renamed:') && twice.has(c.key))));
   const groups = new Map<string, Caution[]>();
   const sigOf = (c: Caution) => (c.key && c.text.startsWith(c.key) ? `${c.id.split(':')[0]}|${c.text.slice(c.key.length)}` : '');
   for (const c of cautions) { const s = sigOf(c); if (s) groups.set(s, [...(groups.get(s) ?? []), c]); }
