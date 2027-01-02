@@ -62,6 +62,9 @@ export function isRunState(key: string): boolean {
  */
 const filledIn = (k: string, v: unknown): boolean => k === 'reminderFrequency_cronString' || (/^[A-Za-z]+\.\$$/.test(k) && typeof v === 'string' && /^\$\.trigger\.[A-Za-z]+$/.test(v));
 
+/** A workflow that works on what it is given names it by a variable, "{{$.loop.loopInput.name}}": nobody can look that up before it runs. */
+export const isVariable = (v: unknown): boolean => typeof v === 'string' && /^\s*(?:\{\{.*\}\}|\$\.[A-Za-z].*)\s*$/s.test(v);
+
 /** Settings SailPoint adds to a source some time after it was made, when it first checks its connection. */
 const ADDED_LATER = ['healthCheckTimeout'];
 

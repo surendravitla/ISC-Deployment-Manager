@@ -30,7 +30,7 @@ import { IscClient } from './client';
 import { FieldChange } from './pipeline';
 import { SourceCheck, Snapshot } from './sanity';
 import { VOLATILE } from './secrets';
-import { ExportDoc, SpItem, keyOf } from './spconfig';
+import { ExportDoc, SpItem, isVariable, keyOf } from './spconfig';
 import { OWNER_PATH } from './owners';
 
 // ---------------------------------------------------------------- types
@@ -388,7 +388,7 @@ export function collectRefs(key: string, node: any, path: string, out: Ref[]): v
     out.push({ from: key, path, type: 'SOURCE', name: node.attributes.sourceName, inTransform: true });
   } else if (t === 'rule' && typeof node.attributes?.name === 'string' && node.attributes.name) {
     out.push({ from: key, path, type: 'RULE', name: node.attributes.name, inTransform: true });
-  } else if (path && t && t === t.toUpperCase() && (EXPORT_REF_TYPES[t] || LIVE_REF_TYPES.has(t)) && (node.id || node.name)) {
+  } else if (path && t && t === t.toUpperCase() && (EXPORT_REF_TYPES[t] || LIVE_REF_TYPES.has(t)) && (node.id || node.name) && !isVariable(node.name ?? node.id)) {
     out.push({ from: key, path, type: t, name: node.name ? String(node.name) : undefined, id: node.id ? String(node.id) : undefined });
   }
   for (const [k, v] of Object.entries(node)) {
@@ -942,6 +942,11 @@ const EVENTS: [RegExp, string][] = [
   [/identity-created/, 'a new identity is created (joiner)'],
   [/identity-attributes-changed/, "an identity's attributes change (mover, leaver)"],
   [/identity-deleted/, 'an identity is deleted'],
+  [/lifecycle-state-changed/, "an identity's lifecycle state changes"],
+  [/account-created/, 'an account is created'], [/account-updated/, 'an account changes'], [/account-deleted/, 'an account is deleted'],
+  [/outlier-detected/, 'SailPoint detects an outlier'],
+  [/campaign-ended/, 'a certification campaign ends'], [/campaign-activated/, 'a certification campaign starts'],
+  [/device-compliance-change/, 'a device starts or stops meeting the rules'],
   [/account-aggregation-completed|aggregation/, 'an account aggregation finishes'],
   [/form-submitted/, 'a person submits a form'],
   [/interactive-process-launched/, 'a person starts it from the Launchpad'],
@@ -958,11 +963,21 @@ export function describeTrigger(t: any): string {
   if (type === 'EXTERNAL') return 'When an external system calls it (API trigger)';
   if (type === 'REQUEST_RESPONSE' || type === 'FORM') return 'When a person submits a form or request';
   const id = String(a.id ?? '');
-  const what = EVENTS.find(([re]) => re.test(id))?.[1] ?? (id ? `the event "${id.replace(/^idn:/, '').replace(/[-_:]+/g, ' ')}" happens` : 'an event happens');
+  const what = EVENTS.find(([re]) => re.test(id))?.[1] ?? (id ? `the event "${id.replace(/^[a-z]+:/, '').replace(/[-_:]+/g, ' ')}" happens` : 'an event happens');
   const given = a['filter.$'] ?? a.filter;
   // Which form or which workflow it is: an id that says nothing to a reader.
   const filter = /^\$\[\?\(@\.(?:formDefinitionId|workflowId) == '[0-9a-f-]{36}'\)\]$/i.test(String(given ?? '')) ? '' : given;
-  return `When ${what}${filter ? `, if ${filter}` : ''}`;
+  return `When ${what}${filter ? `, if ${filterInWords(String(filter))}` : ''}`;
+}
+
+const SIGNS: Record<string, string> = { '==': 'is', '!=': 'is not', '>=': 'is at least', '<=': 'is at most', '>': 'is over', '<': 'is under' };
+/** The filter of a trigger, where it says one thing: "department changes", 'the department is "sales"'. Anything longer stays as it is written. */
+export function filterInWords(f: string): string {
+  const value = `("[^"]*"|'[^']*'|[\\d.]+)`, shown = (v: string) => v.replace(/^'(.*)'$/, '"$1"');
+  const change = new RegExp(`^\\$\\.changes\\[\\?\\(@\\.attribute\\s*==\\s*["']([^"']+)["']\\s*(?:&&\\s*@\\.(?:oldValue\\s*!=\\s*@\\.newValue|newValue\\s*==\\s*${value})\\s*)?\\)\\]$`).exec(f.trim());
+  if (change) return `${change[1]} changes${change[2] ? ` to ${shown(change[2])}` : ''}`;
+  const one = new RegExp(`^(?:.*\\])?\\$?\\[?\\$?\\[\\?\\([@$]\\.([\\w.]+)\\s*(==|!=|>=|<=|>|<)\\s*${value}\\s*\\)\\]$`).exec(f.trim());
+  return one && !/&&|\|\|/.test(f) ? `${one[1].split('.').slice(-2).join(' ').replace(/^attributes /, '').replace(/_/g, ' ')} ${SIGNS[one[2]]} ${shown(one[3])}` : f;
 }
 
 const RISKY: [RegExp, string][] = [

@@ -8,7 +8,7 @@ import { IscClient } from './client';
 import { getNamed, listNamed } from './endpoints';
 import { AppliedSubstitution } from './governance';
 import { Path, pathText } from './secrets';
-import { ExportDoc, SpItem, keyOf } from './spconfig';
+import { ExportDoc, SpItem, isVariable, keyOf } from './spconfig';
 
 export interface Matched { bundle: ExportDoc; applied: AppliedSubstitution[]; ids: string[]; problems: string[] }
 
@@ -109,7 +109,7 @@ export async function matchReferences(bundle: ExportDoc, source: IscClient, targ
     if (Array.isArray(node)) { const out = []; for (const [i, x] of node.entries()) out.push(await walk(x, key, [...p, i])); return out; }
     if (!node || typeof node !== 'object') return node;
     const kind = node.type === 'IDENTITY' && on.alias ? 'person' : node.type === 'ENTITLEMENT' && on.value && (!on.only || on.only.has(String(node.id))) ? 'entitlement' : null;
-    if (kind && typeof node.id === 'string' && node.id && typeof node.name === 'string' && !(kind === 'person' && skip.has(node.name))) {
+    if (kind && typeof node.id === 'string' && node.id && typeof node.name === 'string' && !isVariable(node.name) && !isVariable(node.id) && !(kind === 'person' && skip.has(node.name))) {
       const sig = `${kind}|${node.id}`;
       if (!found.has(sig)) found.set(sig, kind === 'person' ? await person(node.id, node.name) : await entitlement(node.id, node.name));
       const hit = found.get(sig)!;

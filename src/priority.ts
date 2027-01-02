@@ -124,7 +124,9 @@ export function fixesTogether(lines: string[]): string[] {
     const m = /^([A-Z_]+::.+?): (.+)$/s.exec(b);
     if (!m) return null;
     const from = /^Needs the entitlements? .+ from source "(.+?)", (which .+)$/s.exec(m[2]);
-    return from ? { key: m[1], why: `entitlements|${from[1]}|${from[2]}`, text: (l) => `${l}. Each of them needs entitlements from the source "${from[1]}", ${from[2].replace('then deploy this.', 'then deploy these.')}` }
+    // The same source missing in many transforms, each with the field where it stands.
+    const lack = /^Needs (the [a-z ]+ ".+?") \([^()]*\), (which is not in .+)$/s.exec(m[2]) ?? /^Needs (the [a-z ]+ ".+?"), (which is not in .+)$/s.exec(m[2]);
+    return lack ? { key: m[1], why: `lack|${lack[1]}|${lack[2]}`, text: (l) => `${l}. Each of them needs ${lack[1]}, ${lack[2]}` } : from ? { key: m[1], why: `entitlements|${from[1]}|${from[2]}`, text: (l) => `${l}. Each of them needs entitlements from the source "${from[1]}", ${from[2].replace('then deploy this.', 'then deploy these.')}` }
       : { key: m[1], why: m[2], text: (l) => `${l}. For each of them: ${m[2]}` };
   };
   const all = new Map<string, Set<string>>();

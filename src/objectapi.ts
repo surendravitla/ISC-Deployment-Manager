@@ -19,7 +19,7 @@ import { IscClient, IscError } from './client';
 import { getNamed, listNamed } from './endpoints';
 import { plainIds } from './plainids';
 import { GitItem, isRefType as isGitRef } from './gitfiles';
-import { ExportDoc, SpItem, keyOf, stable, strip } from './spconfig';
+import { ExportDoc, SpItem, isVariable, keyOf, stable, strip } from './spconfig';
 
 /** Types this route writes, in the order they are written (what's used before what uses it). */
 export const OBJECT_ROUTE_ORDER = ['GOVERNANCE_GROUP', 'ACCESS_PROFILE', 'ROLE', 'FORM_DEFINITION', 'WORKFLOW', 'SOD_POLICY', 'LIFECYCLE_STATE'];
@@ -305,7 +305,7 @@ export async function translate(it: SpItem, r: Resolver, dryRun = false): Promis
     }
     if (!node || typeof node !== 'object') return;
     const t = typeof node.type === 'string' ? node.type : '';
-    if (path && isRefType(t) && node.name) {
+    if (path && isRefType(t) && node.name && !isVariable(node.name)) {
       const id = await r.resolve(t, String(node.name), node.sourceName ? String(node.sourceName) : sourceOf, node.id ? String(node.id) : undefined);
       if (!id) {
         const from = node.sourceName ? String(node.sourceName) : sourceOf, many = r.sharing(t, String(node.name), from);
