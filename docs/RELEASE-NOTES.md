@@ -213,6 +213,10 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **Jenkins, approved later than the pipeline waits.** The build ended after 60 minutes, and the plan had to be made and approved again. It stays open now:
   approve in the app, then press "Go on" in the build.
 - **Pipelines with no approval asked for.** With `APPROVE_IN` set to `app` and 0 approvals in both the app and policy.json, the pipeline stopped. It deploys now.
+- **A change whose pipeline failed was left out.** On GitLab, Jenkins and Azure DevOps the next pipeline planned only its own push, and the
+  change of the failed one never reached the tenant. It comes along now. GitLab says so in the log when it finds no earlier pipeline to count from.
+- **A pipeline with one tenant.** It always used the connection `ISC_DST`, also when `policy.json` names another one. It uses the one from policy.json now.
+- **Missing connection settings.** The message names all of them at once and says where to enter them.
 - **Laptops with a shared folder.** When one laptop lost its network at a bad moment, a deployment on another could fail with "HTTP 409". It waits up to
   30 seconds now and goes on.
 - **No false approval emails.** With 0 approvals in Settings, a new plan still sent "Approval needed" by email, Slack and Teams. Nobody is asked now.

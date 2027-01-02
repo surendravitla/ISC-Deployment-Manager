@@ -191,6 +191,8 @@ test('one tenant under a connection name of its own: planned and deployed there,
     git('add', '.'); git('commit', '-qm', 'one stage');
     file('two'); git('add', '.'); git('commit', '-qm', 'a change');
     const prd = { ISC_PRD_TENANT: 'acme-prod', ISC_PRD_BASE_URL: other.baseUrl, ISC_PRD_CLIENT_ID: 'x', ISC_PRD_CLIENT_SECRET: 'y' };
+    const without = await step('plan', range());
+    assert.match(without.out, /The connection ISC_PRD is not complete: ISC_PRD_TENANT, ISC_PRD_CLIENT_ID, ISC_PRD_CLIENT_SECRET are missing\./);
     const p = await step('plan', { ...prd, ...range() });
     assert.equal(p.code, 0, p.out);
     assert.match(p.out, /Deployment plan CHG1 \S+ acme-prod/);

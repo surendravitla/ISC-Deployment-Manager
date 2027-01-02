@@ -112,15 +112,14 @@ export interface TenantSettings {
 }
 
 export function tenantFromEnv(prefix: string, env: NodeJS.ProcessEnv = process.env): TenantSettings {
-  const need = (k: string): string => {
-    const v = env[`${prefix}_${k}`];
-    if (!v) throw new IscError(`Missing environment variable ${prefix}_${k}`);
-    return v;
-  };
   const tenant = (env[`${prefix}_TENANT`] || '').trim();
-  const baseUrl = (env[`${prefix}_BASE_URL`] || (tenant ? apiAddress(tenant) : need('BASE_URL'))).trim().replace(/\/+$/, '').replace(/^(?![a-z]+:\/\/)/i, 'https://');
+  const given = (k: string) => env[`${prefix}_${k}`] || '';
+  // All of them at once, and the name of the tenant rather than an address nobody has to enter.
+  const missing = [tenant || given('BASE_URL') ? '' : 'TENANT', ...['CLIENT_ID', 'CLIENT_SECRET'].filter((k) => !given(k))].filter(Boolean).map((k) => `${prefix}_${k}`);
+  if (missing.length) throw new IscError(`The connection ${prefix} is not complete: ${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} missing. Enter ${missing.length === 1 ? 'it' : 'them'} under Settings, Connections, or in a pipeline as variables. A variable that is protected there only reaches protected branches.`);
+  const baseUrl = (given('BASE_URL') || apiAddress(tenant)).trim().replace(/\/+$/, '').replace(/^(?![a-z]+:\/\/)/i, 'https://');
   const name = tenantWord(tenant) || baseUrl.replace(/^https?:\/\//, '').split('.')[0];
-  return { name, baseUrl, clientId: need('CLIENT_ID'), clientSecret: need('CLIENT_SECRET') };
+  return { name, baseUrl, clientId: given('CLIENT_ID'), clientSecret: given('CLIENT_SECRET') };
 }
 
 type ApiCtor<T> = new (configuration: Configuration) => T;
