@@ -345,7 +345,8 @@ const ADDRESS = /^arn:[a-z-]+:\S+$|^\\\\[^\s\\]+\\\S|^(https?|ldaps?|jdbc|sftp|f
 export function differsByTenant(leaf: string, value: unknown): boolean {
   if (value === null || value === undefined || value === '' || typeof value === 'boolean' || typeof value === 'object') return false;
   const v = String(value);
-  if (/^\$\.|\{\{|^%%/.test(v) || v.length > 1000) return false;
+  // "local" is how a file that is uploaded by hand says that it has no server.
+  if (/^\$\.|\{\{|^%%|^local$/.test(v) || v.length > 1000) return false;
   if (DISK_FIELD.test(leaf) && DISK.test(v)) return true;
   if (v.startsWith('/')) return false;
   if (ADDRESS.test(v)) return true;
@@ -359,7 +360,7 @@ export function differsByTenant(leaf: string, value: unknown): boolean {
 /** Where the fields that differ between tenants stand, by type. */
 export const LIKELY_PARTS: Record<string, string[]> = { SOURCE: ['connectorAttributes'], WORKFLOW: ['definition'], SERVICE_DESK_INTEGRATION: ['attributes'], TRIGGER_SUBSCRIPTION: ['httpConfig', 'eventBridgeConfig'] };
 const PARTS = LIKELY_PARTS;
-export const RUN_STATE = /^(resMappingObj|since|status|healthy|lastAggregation|slpt|spConnector|cloud|connectorFileUpload|.*DeltaToken|deltaAggregation|encrypted|connector_files|supportEmail|issueTrackerUrl|helpUrl|docUrl|templateApplication)/;
+export const RUN_STATE = /^(resMappingObj|schemaColumnMapping$|mapping$|since|status|healthy|lastAggregation|slpt|spConnector|cloud|connectorFileUpload|.*DeltaToken|deltaAggregation|encrypted|connector_files|supportEmail|issueTrackerUrl|helpUrl|docUrl|templateApplication)/;
 
 /** The fields of an object that usually differ between tenants, with what they hold. */
 export function likelyFields(it: SpItem): { path: Path; value: string }[] {

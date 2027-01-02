@@ -57,7 +57,8 @@ export function userPlaces(attrs: any): { place: string; parent: string; user: s
     if (!without && !Object.entries(n).some(([k, v]) => SECRET_FIELD.test(k) && !/passwordless/i.test(k) && filled(v))) {
       for (const [k, v] of Object.entries(n)) if (USER_FIELD.test(k) && filled(v)) out.push({ place: `${at}${k}`, parent: at, user: String(v) });
     }
-    for (const [k, v] of Object.entries(n)) walk(v, `${at}${k}.`);
+    // Which column or answer field fills which attribute: names of fields, and nobody's user name.
+    for (const [k, v] of Object.entries(n)) if (!/^(resMappingObj|schemaColumnMapping|mapping)$/.test(k)) walk(v, `${at}${k}.`);
   };
   walk(attrs, '');
   return out;

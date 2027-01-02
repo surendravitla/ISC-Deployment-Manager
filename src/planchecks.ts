@@ -181,6 +181,8 @@ export async function planChecks(target: IscClient, bundle: ExportDoc, o: { data
       // {{$.trigger._metadata.secret}} only says where the value comes from when the workflow runs.
       const comesIn = (v: unknown) => typeof v === 'string' && /^\s*(\{\{\s*\$\.[^{}]+\}\}|\$\.[\w.$[\]'"-]+)\s*$/.test(v) && !/\$\.secrets\./.test(v);
       const typed = all.filter((p) => {
+        // Of a workflow parameter, the step only says which of its fields is which.
+        if (/\.param_\w+\.mapping\./.test(p)) return false;
         const v = valueAt(it.object?.definition, p);
         return !comesIn(v) && typeof v === 'string' && v !== '' && !isMasked(v) && looksSecret(p.split('.').at(-1) ?? '', v);
       });

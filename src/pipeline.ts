@@ -407,12 +407,16 @@ const NEVER_CHANGES: Record<string, [string, string]> = {
 };
 
 /** What SailPoint's import check found wrong, in plain words, and not what the app said better already. */
-export function importSaid(errors: string[], said: string[]): string[] {
+export function importSaid(errors: string[], said: string[], objects: SpItem[] = []): string[] {
+  const usedBy = (name: string): string => {
+    const l = objects.filter((o) => String(o.self?.name) !== name && JSON.stringify(o.object ?? {}).includes(`"name":${JSON.stringify(name)}`)).map(keyOf);
+    return l.length ? `${l.slice(0, 5).join(', ')}${l.length > 5 ? ` and ${l.length - 5} more` : ''} ${l.length === 1 ? 'uses' : 'use'}` : 'Something in this deployment uses';
+  };
   return errors.flatMap((m) => {
     const ref = /Unable to resolve reference for object \[type: (\w+), id: [^,\]]*, name: (.+?)\]/.exec(m);
     if (!ref) return [`SailPoint import check: ${m}`];
     const what = `${ref[1]} "${ref[2]}"`;
-    return said.some((x) => x.includes(what) || (ref[1] === 'IDENTITY' && x.includes(`"${ref[2]}"`))) ? [] : [`SailPoint import check: ${what} is used by something in this deployment and wasn't found in the target.`];
+    return said.some((x) => x.includes(what) || (ref[1] === 'IDENTITY' && x.includes(`"${ref[2]}"`))) ? [] : [`The ${(TYPE_LABELS[ref[1]] ?? ref[1].replace(/_/g, ' ')).toLowerCase()} "${ref[2]}" isn't in the target. ${usedBy(ref[2])} it. Add it to this deployment, or create it there first. SailPoint's import check found this.`];
   });
 }
 
@@ -643,7 +647,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     if (it.self?.type === 'SOURCE') {
       const cur = targetExport.objects.find((x) => keyOf(x).toLowerCase() === keyOf(it).toLowerCase());
       const named = (o: any) => (Array.isArray(o?.passwordPolicies) ? o.passwordPolicies : []).map((x: any) => String(x?.name ?? '')).sort();
-      if (cur && named(it.object).join('|') !== named(cur.object).join('|')) pc.cautions.push({ id: `password-policies:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)} has ${named(it.object).length ? `the password ${named(it.object).length === 1 ? 'policy' : 'policies'} ${named(it.object).join(', ')}` : 'no password policy'}, and another choice in ${target.tenantName}. SailPoint does not allow a deployment to change this on an existing source. If you want the change, make it by hand in SailPoint.` });
+      if (cur && named(it.object).join('|') !== named(cur.object).join('|')) pc.cautions.push({ id: `password-policies:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)} has ${named(it.object).length ? `the password ${named(it.object).length === 1 ? 'policy' : 'policies'} ${named(it.object).join(', ')}` : 'no password policy'} in the sandbox. In ${target.tenantName} it is different and stays as it is, because SailPoint does not allow a deployment to change this on an existing source. If you want it to be the same, make it by hand in SailPoint.` });
     }
     if (it.self?.type === 'ROLE') {
       const people = (x: any): string[] => (x?.membership?.type === 'IDENTITY_LIST' ? (x.membership.identities ?? []).map((p: any) => String(p?.name ?? '').toLowerCase()) : []);
@@ -914,7 +918,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
       ...Object.entries(res.stays).filter(([k]) => touched.has(k)).map(([k, f]) => `${k}: only ${target.tenantName} has ${f.slice(0, 5).join(', ')}${f.length > 5 ? ` and ${f.length - 5} more` : ''}. ${f.length === 1 ? 'It stays' : 'They stay'} as set there.`)], bundle.objects.map(keyOf)),
     blockers: sayOnce([
       ...analysis.findings.filter((f) => f.level === 'blocker').map((f) => `${f.key}: ${f.message}`),
-      ...importSaid(importCheck?.errors ?? [], [...analysis.findings.filter((f) => f.level === 'blocker').map((f) => f.message), ...pc.cautions.filter((c) => c.id.startsWith('owner-missing:')).map((c) => c.text)]),
+      ...importSaid(importCheck?.errors ?? [], [...analysis.findings.filter((f) => f.level === 'blocker').map((f) => f.message), ...pc.cautions.filter((c) => c.id.startsWith('owner-missing:')).map((c) => c.text)], bundle.objects),
       ...stageBlockers,
       ...(blocksMissing && !exception ? unfilled.map((c) => c.text) : []),
       ...routeBlockers,

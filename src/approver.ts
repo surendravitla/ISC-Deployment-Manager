@@ -118,11 +118,11 @@ export function inBrief(p: Plan, who = p.author, tenant = p.target, o: BriefOpti
   const notes = notesOf(p), breaks = points(p, []).filter((x) => x.weight === 'break');
   const each = breaks.map((x) => { const note = notes.get(x.ref!); return { ref: x.ref!, kind: kindOf(x.proof), text: plainKeys(said(x)), checked: checkedLine(x.proof), call: x.proof?.call ?? null, answer: x.proof?.answer ?? null, note: note?.text ?? null, by: note ? called(names, note.by) : null, fact: x.fact ?? null, step: ((st) => (st ? `${st.text} ${called(names, st.person || st.by)} does it.` : null))(o.steps?.find((s) => s.ref === x.ref)) }; });
 
-  const attention = groupsTogether(each, breaks, tenant);
+  const attention = sourcesTogether(groupsTogether(each, breaks, tenant), tenant);
 
   const level = riskNow(p)?.level ?? 'low', heavy = [...new Set(all.filter((k) => /^(IDENTITY_PROFILE|SOURCE|LIFECYCLE_STATE|ROLE|ACCESS_PROFILE|SOD_POLICY|ORG_CONFIG|AUTH_ORG)::/.test(k)).map(kind))].slice(0, 2);
   const undo = gone.some((k) => /^(SOURCE|ROLE|ACCESS_PROFILE|IDENTITY_PROFILE|GOVERNANCE_GROUP)::/.test(k)) ? 'Not everything can be brought back.' : 'It can be undone.';
-  const found = attention.length, because = [found ? `${found === 1 ? 'one point needs' : `${n(found)} points need`} attention` : '', heavy.length ? `it touches ${heavy.map((h) => `${/^([aeiou]|SoD)/.test(h) ? 'an' : 'a'} ${h}`).join(' and ')}` : ''].filter(Boolean);
+  const found = attention.length, because = [found ? `${found === 1 ? 'one point needs' : `${n(found)} points need`} attention` : '', heavy.length ? `it touches ${heavy.map((h) => (/settings$/.test(h) ? h : `${/^([aeiou]|SoD)/.test(h) ? 'an' : 'a'} ${h}`)).join(' and ')}` : ''].filter(Boolean);
   lines.push({ kind: level === 'high' ? 'bad' : level === 'medium' ? 'warn' : 'ok', label: 'Risk', text: `${upper(level)}${level !== 'low' && because.length ? `, because ${because.join(', and ')}` : ''}. ${undo}` });
 
   if (p.sinceApproved?.lines.length) lines.unshift({ kind: 'bad', label: 'Changed since the last approval', text: p.sinceApproved.lines.map((l) => (l.includes('\n') ? `\n${l}` : l)).join('\n').replace(/^\n/, '') });
@@ -141,5 +141,15 @@ function groupsTogether(all: InBrief['attention'], points: Point[], tenant: stri
   const put = (pick: (x: InBrief['attention'][number]) => string | null): string | null => (same(of.map(pick)) ? pick(of[0]) : of.filter(pick).map((x) => `${group(x.ref)}: ${pick(x)}`).join('\n') || null);
   const one: InBrief['attention'][number] = { ...of[0], parts: of, text: `${n(of.length)} new governance groups start empty in ${tenant}, because SailPoint doesn't copy the members of a group: ${list(names, 12)}. ${gone.length ? `${gone.length === 1 ? `One of their members is not in ${tenant} yet` : `${n(gone.length)} of their members are not in ${tenant} yet`}: ${list(gone, 8)}. ` : ''}Until members are added, nobody can approve requests that go to these groups.`,
     answer: of.map((x) => `${group(x.ref)}\n${x.answer ?? ''}`.trim()).join('\n\n'), note: put((x) => x.note), fact: of[0].fact ? 'These groups have 0 members.' : null, step: put((x) => x.step) };
+  return all.flatMap((x) => (x === of[0] ? [one] : of.includes(x) ? [] : [x]));
+}
+
+/** The same for sources whose connection fails already. */
+function sourcesTogether(all: InBrief['attention'], tenant: string): InBrief['attention'] {
+  const source = (x: InBrief['attention'][number]) => /^Source "(.+?)" already fails its connection test in /.exec(x.text)?.[1], of = all.filter(source);
+  if (of.length < 3) return all;
+  const names = of.map((x) => source(x)!), notes = new Set(of.map((x) => x.note));
+  const one: InBrief['attention'][number] = { ...of[0], parts: of, text: `${n(of.length)} sources already fail their connection test in ${tenant}: ${names.length <= 13 ? names.join(', ') : `${names.slice(0, 12).join(', ')} and ${n(names.length - 12)} more`}. Repair them first. Otherwise the check after the deployment can't tell if this change broke them.`,
+    answer: of.map((x) => x.text).join('\n'), note: notes.size === 1 ? of[0].note : of.filter((x) => x.note).map((x) => `${source(x)}: ${x.note}`).join('\n') || null };
   return all.flatMap((x) => (x === of[0] ? [one] : of.includes(x) ? [] : [x]));
 }

@@ -22,7 +22,7 @@ import { wanted } from './impact';
 import type { PeopleSample } from './impact';
 import { Newcomers, rolesForNewcomers } from './newcomers';
 import { scheduleInWords } from './schedulewords';
-import { TYPE_LABELS } from './words';
+import { TYPE_LABELS, whyFails } from './words';
 import { effectsOf, Reach, ReachInput, reachOf, workflowsStarted } from './reach';
 import { CLOUD_CLUSTER } from './connectors';
 import { ManagedClustersApi, SODViolationsApi, SearchApi } from 'sailpoint-api-client';
@@ -571,7 +571,7 @@ async function checkDependencies(inp: AnalysisInput, s: Searcher, client: IscCli
       }
       if (!clusters.has(r.name)) {
         stats.missing++;
-        findings.push({ level: 'blocker', key: r.from, message: `Needs virtual appliance cluster "${r.name}", which production doesn't have. Point the source at a production cluster.` });
+        findings.push({ level: 'blocker', key: r.from, message: `Needs virtual appliance cluster "${r.name}", which production doesn't have. Choose a production cluster for it.` });
       }
     }
   }
@@ -1092,7 +1092,7 @@ function sourceReviews(inp: AnalysisInput, findings: Finding[]): SourceReview[] 
       row.notes.push("Passwords and other secrets aren't deployed. Enter them in production after the deploy, before testing the connection.");
     }
     if (row.connectionBefore === 'failing') {
-      findings.push({ id: 'f-source-fails', level: 'high', key, message: `Source "${name}" already fails its connection test in production (${row.detail || 'no detail'}). Fix that first. Otherwise the check after the deployment can't tell if this change broke it.` });
+      findings.push({ id: 'f-source-fails', level: 'high', key, message: `Source "${name}" already fails its connection test in production: ${whyFails(row.detail)}. Repair it first. Otherwise the check after the deployment can't tell if this change broke it.` });
     }
     if (isNew) {
       row.notes.push(`After the deploy: ${inp.secretsPassedOn?.includes(key) ? '' : 'enter credentials, '}test the connection, run an account aggregation, then check uncorrelated accounts before anyone relies on it.`);

@@ -2,6 +2,7 @@
  * What somebody who reads a plan has to know first, in this order: what has to be fixed, what needs attention (found in a tenant, or something
  * the app can't check, see proof.ts), and what is only good to know.
  */
+import { whyFails } from './words';
 import { createHash } from 'crypto';
 import type { Plan } from './pipeline';
 import { Proof, needsAttention } from './proof';
@@ -75,10 +76,13 @@ export function points(p: Plan, blockers: string[] = p.blockers ?? []): Point[] 
     const small = f.id ? f.id.startsWith('s-') : SMALLER.test(f.message);
     rest.push({ weight: small ? 'look' : 'break', from: 'review', text: f.message, key: f.key, ...(f.proof ? { proof: f.proof } : {}), rank: small ? 201 : 2.5 });
   }
-  const down = (p.sourcesBefore ?? []).filter((x) => !x.ok && !rest.some((r) => r.key === `SOURCE::${x.name}` && r.text.includes('already fails'))), silent = (d: unknown) => /Timeout waiting for response/i.test(String(d));
-  const quiet = down.filter((x) => silent(x.detail)), one = quiet.length === 1;
-  if (quiet.length) rest.push({ weight: 'look', from: 'source', text: `${one ? quiet[0].name : `${quiet.slice(0, 8).map((x) => x.name).join(', ')}${quiet.length > 8 ? ` and ${quiet.length - 8} more` : ''}`} ${one ? 'was' : 'were'} already failing before this change: the virtual appliance didn't answer in time. ${one ? 'It' : 'They'} won't count against this deployment.`, rank: 202 });
-  for (const s of down.filter((x) => !silent(x.detail))) rest.push({ weight: 'look', from: 'source', text: `${s.name} was already failing before this change: ${String(s.detail).replace(/\.+$/, '')}. It won't count against this deployment.`, rank: 202 });
+  // Many sources of a tenant can be down for the same reason: one line for each reason.
+  const down = new Map<string, string[]>();
+  for (const x of p.sourcesBefore ?? []) if (!x.ok && !rest.some((r) => r.key === `SOURCE::${x.name}` && r.text.includes('already fails'))) { const why = whyFails(x.detail); down.set(why, [...(down.get(why) ?? []), x.name]); }
+  for (const [why, names] of down) {
+    const one = names.length === 1, who = names.length > 9 ? `${names.slice(0, 8).join(', ')} and ${names.length - 8} more` : one ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+    rest.push({ weight: 'look', from: 'source', text: `${who} ${one ? 'was' : 'were'} already failing before this change: ${one ? why : why.replace(/^its virtual appliance/, 'the virtual appliance')}. ${one ? 'It' : 'They'} won't count against this deployment.`, rank: 202 });
+  }
   for (const w of (p.warnings ?? []).filter((x) => !blockers.some((b) => b.startsWith(x)))) rest.push({ weight: 'look', from: 'warning', text: w, rank: 203 });
   for (const v of p.visibility ?? []) for (const w of v.warnings ?? []) rest.push({ weight: 'look', from: 'rights', text: w, rank: 204 });
   // Sorting keeps the order within a rank.

@@ -156,7 +156,7 @@ test("what SailPoint's import check can't resolve is said in plain words, and on
   const { importSaid } = await import('../src/pipeline');
   const raw = 'SOURCE: Unable to resolve reference for object [type: SOURCE, id: b8e7-1, name: Acme Gone] ({"operationType":"SOURCE"})';
   assert.deepEqual(importSaid([raw], ['Needs SOURCE "Acme Gone" (source), which is neither']), []);
-  assert.deepEqual(importSaid([raw, 'Another'], []), ['SailPoint import check: SOURCE "Acme Gone" is used by something in this deployment and wasn\'t found in the target.', 'SailPoint import check: Another']);
+  assert.deepEqual(importSaid([raw, 'Another'], []), ['The source "Acme Gone" isn\'t in the target. Something in this deployment uses it. Add it to this deployment, or create it there first. SailPoint\'s import check found this.', 'SailPoint import check: Another']);
   const p = await planOf('ROLE::A', (e) => { e.sbx.add(named('ROLE', 'A', { enabled: false, owner: ref('IDENTITY', 'No Body', 'x'), accessProfiles: [], entitlements: [] })); });
   assert.match(p.blockers, /Needs identity "No Body"/);
   assert.match(p.said, /The owner "No Body"/, 'the button to choose another owner stands beside this');

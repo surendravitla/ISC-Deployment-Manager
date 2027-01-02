@@ -57,5 +57,5 @@ test('an owner that fits several people is not said to be missing, and quiet sou
     cautions: [{ id: 'owner-missing:kim', key: 'ROLE::A', text: 'The owner "kim" of ROLE::A isn\'t in acme-prod. SailPoint takes no object without an owner. Choose another one.' }],
     sourcesBefore: ['Acme AD', 'Acme CRM'].map((name) => ({ name, ok: false, detail: 'java.lang.InterruptedException: Timeout waiting for response to message 7 from client x after 31 seconds' })) };
   assert.deepEqual(points(p).map((x) => x.text), ['The owner "kim" of ROLE::A can\'t be matched, because 28 people in acme-prod have the email address "kim@acme.example". Choose the right person.',
-    "Acme AD, Acme CRM were already failing before this change: the virtual appliance didn't answer in time. They won't count against this deployment."]);
+    "Acme AD and Acme CRM were already failing before this change: the virtual appliance didn't answer in time. They won't count against this deployment."]);
 });

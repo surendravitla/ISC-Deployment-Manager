@@ -105,3 +105,9 @@ export function plainError(text: string): string {
   } catch { said = /"(?:detailMessage|text|message)":"((?:[^"\\]|\\.)*)/.exec(m[3])?.[1] ?? ''; }
   return plainKeys(`${m[1].replace(/^(\S+::[^:]+: )?(.*)$/, '$2')}: SailPoint answered with an error (HTTP ${m[2]})${said ? `: ${said}` : '.'}`);
 }
+
+/** Why a source failed its connection test, without the connector's own stack of words where the app knows what they mean. */
+export function whyFails(detail: unknown): string {
+  const d = String(detail ?? '').trim(), http = /HTTP Error (\d{3})/i.exec(d);
+  return /Timeout waiting for response/i.test(d) ? "its virtual appliance didn't answer in time" : http ? `the connector answered with the error HTTP ${http[1]}` : d.replace(/[.\s]+$/, '').slice(0, 300) || 'no detail';
+}
