@@ -346,7 +346,7 @@ export function differsByTenant(leaf: string, value: unknown): boolean {
   if (value === null || value === undefined || value === '' || typeof value === 'boolean' || typeof value === 'object') return false;
   const v = String(value);
   // "local" is how a file that is uploaded by hand says that it has no server.
-  if (/^\$\.|\{\{|^%%|^local$/.test(v) || v.length > 1000) return false;
+  if (/^\$\.|\{\{|^%%|^local$|^none$/i.test(v) || v.length > 1000) return false;
   if (DISK_FIELD.test(leaf) && DISK.test(v)) return true;
   if (v.startsWith('/')) return false;
   if (ADDRESS.test(v)) return true;

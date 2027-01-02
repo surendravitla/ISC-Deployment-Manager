@@ -38,6 +38,8 @@ const workflow = (name: string) => item('WORKFLOW', name, {
 test('credentials typed into a header are secrets; references to a step or a workflow secret are not', () => {
   assert.ok(looksSecret('Authorization', BASIC));
   assert.ok(looksSecret('Authorization', 'Bearer abcdefghijklmnop1234'));
+  for (const words of ['Token validity in minutes', 'Token expiration', 'Basic information about you', 'Bearer certificate 2027']) assert.ok(!looksSecret('helpText', words), words);
+  for (const real of ['Basic dXNlcjpwYXNzd29yZA==', 'Token abcd1234efgh', 'SSWS 00aBcDeFgHiJkLmNoP']) assert.ok(looksSecret('helpText', real), real);
   assert.ok(looksSecret('x-api-key', 'abcd1234efgh5678'));
   assert.ok(looksSecret('client_secret', TYPED));
   assert.ok(!looksSecret('Authorization', 'Bearer {{$.hTTPRequest.body.access_token}}'));

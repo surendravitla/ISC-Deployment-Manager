@@ -669,3 +669,4 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 511 | A workflow names an entitlement or a person by a variable, such as the one of a loop | It is not called missing, and the variable stays as it is | approvalstep | Not yet |
 | 512 | Several transforms read a source that the target doesn't have, each in another field | One line with the source and all of them | approvalstep | Not yet |
 | 513 | The filter of a trigger says one thing, such as a department that changes | Said in words | approvalstep | Not yet |
+| 514 | A help text starts with a word such as Token or Basic | It is not taken for a password, and it stays in the files | sealed | Not yet |

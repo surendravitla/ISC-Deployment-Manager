@@ -365,7 +365,9 @@ export function looksSecret(key: string, value: unknown): boolean {
   if (/^eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}$/.test(value)) return true;
   // A credential typed into a header (an HTTP step's Authorization), not a reference such as {{$.step.access_token}}.
   const template = /\{\{|\$\.|^%%[A-Z0-9_]+%%$/.test(value);
-  if (!template && /^(Basic|Bearer|Token|ApiKey|SSWS)\s+\S{8,}/i.test(value)) return true;
+  // A word after it isn't one: "Token validity in minutes" is a help text.
+  const typed = /^(Basic|Bearer|Token|ApiKey|SSWS)\s+(\S{8,})\s*$/i.exec(value)?.[2];
+  if (!template && typed && /\d|[a-z][A-Z]|[+/=_]/.test(typed)) return true;
   if (!template && /^(authorization|proxy-authorization|x-api-key|api-key|ocp-apim-subscription-key)$/i.test(key) && value.length >= 8) return true;
   // A field named after a secret holds one, unless the name says it holds something about it:
   // tokenUrl, oAuthCredentialLocation, enforcePasswordPolicy, userDeltaToken and the like are settings, not secrets.
