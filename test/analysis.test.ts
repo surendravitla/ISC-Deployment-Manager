@@ -334,6 +334,6 @@ test('a new SoD policy that is a search: how many people break it is counted wit
 });
 
 test('a password policy that names many sources does not make the plan test the connection of each', () => {
-  const doc = { version: 1, objects: [item('PASSWORD_POLICY', 'Acme Policy', { name: 'Acme Policy', sources: [{ type: 'SOURCE', name: 'One' }, { type: 'SOURCE', name: 'Two' }] }), item('ROLE', 'Acme Role', { accessProfiles: [], entitlements: [{ type: 'ENTITLEMENT', sourceName: 'HR' }] })] } as any;
-  assert.deepEqual(relatedSources(doc, ['PASSWORD_POLICY::Acme Policy', 'ROLE::Acme Role']), ['HR']);
+  const doc = { version: 1, objects: [item('PASSWORD_POLICY', 'Acme Policy', { name: 'Acme Policy', sources: [{ type: 'SOURCE', name: 'One' }, { type: 'SOURCE', name: 'Two' }] }), item('IDENTITY_OBJECT_CONFIG' as any, 'Identity', { objectAttributeDetails: [{ name: 'dept', sources: [{ type: 'rule', properties: { sourceName: 'Three' } }] }] }), item('ROLE', 'Acme Role', { accessProfiles: [], entitlements: [{ type: 'ENTITLEMENT', sourceName: 'HR' }] })] } as any;
+  assert.deepEqual(relatedSources(doc, ['PASSWORD_POLICY::Acme Policy', 'IDENTITY_OBJECT_CONFIG::Identity', 'ROLE::Acme Role']), ['HR']);
 });

@@ -319,8 +319,8 @@ export function relatedSources(bundle: ExportDoc, keys: Iterable<string>): strin
     const k = keyOf(it);
     if (!want.has(k)) continue;
     if (k.startsWith('SOURCE::')) out.add(k.slice(8));
-    // A password policy names every source it holds for, a hundred of them at times, and changes nothing about how they connect.
-    if (!k.startsWith('PASSWORD_POLICY::')) walk(it.object ?? {});
+    // A password policy and the list of identity attributes name a hundred sources at times, and change nothing about how they connect.
+    if (!/^(PASSWORD_POLICY|IDENTITY_OBJECT_CONFIG)::/.test(k)) walk(it.object ?? {});
   }
   return [...out].sort();
 }
