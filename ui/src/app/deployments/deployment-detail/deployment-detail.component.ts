@@ -118,7 +118,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     const dead = d.actions.withdrawn || d.approval.rejected;
     const p = this.progress(), c = d.approval.check, levels = (d.approval.requirements ?? []).filter((r) => r.level);
     const out: { label: string; note: string; state: '' | 'done' | 'now' | 'bad' }[] = [
-      { label: 'Plan', state: blocked && !d.deploy ? 'bad' : 'done', note: blocked && !d.deploy ? 'Needs fixing' : when(d.plan.created) },
+      { label: 'Plan', state: blocked && !d.deploy && !this.nothing() ? 'bad' : 'done', note: blocked && !d.deploy && !this.nothing() ? 'Needs fixing' : when(d.plan.created) },
       ...(c ? [{ label: 'Developer check', state: '' as const, note: 'Not started' }] : []),
       ...levels.map((r) => ({ label: r.name, state: '' as const, note: 'Not started' })),
       ...(levels.length ? [] : [{ label: 'Approve', state: '' as const, note: 'Not started' }]), { label: 'Deploy', state: '', note: 'Not started' },
@@ -164,7 +164,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
 
   readonly blockedCount = computed(() => {
     const a = this.data()?.approval;
-    return a?.blockerSummary?.blocked.length || a?.planBlockers.length || 0;
+    return this.nothing() ? 0 : a?.blockerSummary?.blocked.length || a?.planBlockers.length || 0;
   });
 
   /** One row per step of the deploy order, with what the checks (or, after the deploy, the verification) said about it. */

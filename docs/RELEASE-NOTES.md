@@ -30,6 +30,8 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **Nobody approves their own change.** The switch for that is gone.
 - **Needs attention: found, or can't be checked.** A point says what was read, where, when and what came back, with the request and the answer, or why only SailPoint can know it. Nothing is shown on a guess any more. Each needs a note from the developer, on the page or, in a pipeline, in a commit message. A pipeline without the note stops before the approval.
 - **What several objects wait for is said once**, with the names of all of them: a source, a cluster or a file that is missing in the target. The approver reads sources that fail and passwords that are not copied the same way.
+- **Who is affected counts every role** that people get or lose, also one outside the deployment that follows a changed value. A profile and its transforms that change the same people name them once.
+- **A plan with nothing to deploy** says only that.
 - **The earlier versions of an object** are looked up without holding up everybody else who uses the app.
 - **Emails name the objects, the people who get or lose access, the source tenant, when it is deployed and how long the approval is valid**, with a red label for Production. People are shown with their full names.
 - **Reminders** go out when nobody answers an approval for 24 hours. An approval is valid for 7 days for Production and 30 days for other targets.

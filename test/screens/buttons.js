@@ -551,6 +551,18 @@ const sent = (id) => admin.evaluate(async (i) => { const me = await (await fetch
     for (let n = 1; n <= 30; n++) delete qa.identities[`named-${String(n).padStart(2, '0')}`];
   });
 
+  // ------------------------------------------------------------------ a plan with nothing in it says so once
+  await step('nothing to deploy', async () => {
+    const same = () => item('TRANSFORM', 'Acme Same', { name: 'Acme Same', type: 'static', attributes: { value: 'x' } });
+    sbx.add(same()); qa.add(same());
+    const job = await admin.evaluate(async () => { const me = await (await fetch('/api/auth/me')).json(); return await (await fetch('/api/deployments', { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf-token': me.csrfToken }, body: JSON.stringify({ ticket: 'BTN-SAME', title: 'Nothing new', keys: ['TRANSFORM::Acme Same'], canaries: [], includeDependencies: false }) })).json(); });
+    await page(`deployment?id=${job.runId}`);
+    await planned();
+    const text = await admin.locator('main').innerText();
+    check('nothing to deploy is said once, and nothing is to fix or to approve', (text.match(/Nothing to deploy/g) ?? []).length === 1 && !/needs fixing|to fix|can be left out|Not sent for approval/.test(text), text.slice(0, 900));
+    await look(admin, 'A plan with nothing to deploy', 'plan-nothing');
+  });
+
   // ------------------------------------------------------------------ secrets on the deploy screen, held-back and paused deploys
   await step('typed secret', async () => {
     sbx.add(item('SOURCE', 'Acme Ledger', { name: 'Acme Ledger', connectorName: 'JDBC', owner: { type: 'IDENTITY', id: RILEY, name: 'Riley Stone' }, connectorAttributes: { url: 'x', password: 'sandbox-pw', encrypted: 'password' } }));

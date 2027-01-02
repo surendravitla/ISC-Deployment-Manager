@@ -887,6 +887,9 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     deprecations = await deprecationNotes(target, bundle, { dataDir: dataDirOfRun(run), source: o.source?.tenantName ?? null })
       .catch((e) => ({ items: [], notChecked: [`Deprecation notes could not be worked out: ${(e as Error).message.slice(0, 200)}`] }));
   }
+  // An entitlement that stops the plan, with the source it is missing from, isn't also one that somebody has to look up by its name.
+  const stopped = [...routeBlockers, ...pc.blockers].filter((b) => /entitlement/i.test(b));
+  analysis.findings = analysis.findings.filter((f) => f.id !== 'f-namesakes-any' || !stopped.some((b) => b.startsWith(`${f.key}: `) && b.includes(`"${/ are named "(.+?)", and this object/.exec(f.message)?.[1]}"`)));
   const keys = [...touched];
   const risk = riskOf(keys, analysis);
   if (!keepsOwn && mineThere.own.length) {

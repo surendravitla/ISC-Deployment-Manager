@@ -507,16 +507,16 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 349 | The object of an earlier version chosen from a list | Kind and name from what deployments changed; another name can be typed | versions, screens | Yes |
 | 350 | When a change of access reaches people | Said on the plan and after the deployment: at SailPoint's daily processing, or after Apply Changes | screens | Yes |
 | 351 | A role whose rule says starts with, ends with or contains, with a hyphen, a space or signs in the value | The same people as in SailPoint are counted | analysis | Yes |
-| 352 | A role whose rule says department is Office, and there is a department "East Office" | Only the first are counted, in any capitals | analysis | Not yet |
-| 353 | A deployment opened before its plan is ready: a version planned again, changes brought back | The page waits, says what the plan is doing, and opens it. A plan that failed says why | versions, screens | Not yet |
+| 352 | A role whose rule says department is Office, and there is a department "East Office" | Only the first are counted, in any capitals | analysis | Yes |
+| 353 | A deployment opened before its plan is ready: a version planned again, changes brought back | The page waits, says what the plan is doing, and opens it. A plan that failed says why | versions, screens | Yes |
 | 354 | A new source whose file names a user and no password, such as the domains and forests of Active Directory | Each is named in the plan, with where to enter it, before the deploy | secondlist | Yes. Both users of a new directory source were named |
 | 355 | A role in the plan, the access in the directory: accounts created and put in the group for the people the plan counted | The same people in Active Directory, but for those SailPoint has a processing error for | live test | Yes |
 | 356 | People with a processing error in SailPoint among those who gain or lose a role | The plan says how many, and where to look | analysis | Not yet |
 | 357 | A source whose passwords stand in the file as tokens, one token in two places | Typed once on the deploy screen, sent with this deploy only; SailPoint's connection test passes | secretroute, buttons | Yes |
-| 358 | The people behind each number of a plan, by name | The first five beside the number; all of them in a panel at the side, 20 on a page, with search, a file for Excel and the search for SailPoint | analysis, buttons | Not yet |
-| 359 | Several objects affect people | One is picked at the top of the panel without closing it, or all together | buttons | Not yet |
-| 360 | Thousands of people lose a role | Up to 10,000 are named, the panel says how many are not, and the search finds all of them | analysis | Not yet |
-| 361 | An earlier version of an object no deployment has changed | It is in the list: every object the app has a copy of | versions | Not yet |
+| 358 | The people behind each number of a plan, by name | The first five beside the number; all of them in a panel at the side, 20 on a page, with search, a file for Excel and the search for SailPoint | analysis, buttons | Yes |
+| 359 | Several objects affect people | One is picked at the top of the panel without closing it, or all together | buttons | Yes |
+| 360 | Thousands of people lose a role | Up to 10,000 are named, the panel says how many are not, and the search finds all of them | analysis | Yes |
+| 361 | An earlier version of an object no deployment has changed | It is in the list: every object the app has a copy of | versions | Yes |
 | 362 | The rule of a role that is in use changes: other people get it, those who had it lose it; then it is rolled back | The directory follows the plan both ways, once SailPoint has processed the people | live test | Yes. Ten in and nine out, and back again |
 | 363 | A main workflow and the one it calls, both new and both on | The called one is made and switched on first; the main one calls it by its id in the target | forum | Yes |
 | 364 | The main one is on, the called one stays off: off in the sandbox, switched off by hand, or without credentials for its trigger | The plan names both and says why, also when the main one isn't in the deployment | forum | Yes, for the one that is off |
@@ -533,7 +533,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 375 | A file in Git names another object by its id alone, and that object has a file too | Its name is found, the order is right, and the id of the target is put in; two workflows that call each other work as well | forum | Yes, with two workflows |
 | 376 | A workflow calls another one by an id that no file, and nothing in the target, has | The plan says before the approval that the call will not work | forum | Yes. The plan named the id |
 | 377 | A rollback of a deployment that created objects | They are deleted, after the page has listed them; clear the box to keep them | buttons, rollbackpart | Yes |
-| 378 | An owner is looked for by a name with a hyphen, by the user name or by email | The person is found | owners | Not yet |
+| 378 | An owner is looked for by a name with a hyphen, by the user name or by email | The person is found | owners | Yes |
 | 379 | A deployment with a connector rule that still waits for approval in SailPoint is rolled back | The app cancels its request, so nobody can approve it later. A newer request by somebody else stays. If SailPoint does not cancel it, the page says where to reject it | ruleapproval | Yes. The open request was cancelled in SailPoint by the app |
 | 380 | An earlier request for the same connector rule is still open | The plan says so before anybody approves it | ruleapproval | Yes. The plan said it before the approval |
 | 381 | SailPoint refuses the type or the code of a connector rule it took before | Nothing is written. The message names the type or the code and says that SailPoint Support can switch the new checks off | ruleapproval | Not yet |
@@ -544,26 +544,26 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 386 | A source of Active Directory has a before or after script and talks to IQService without TLS | SailPoint skips the script without an error, so the plan says that it will not run and what to switch on | ruleapproval | Yes. Without TLS the script was skipped with no error, and the plan said so; with TLS it ran |
 | 387 | Settings, SailPoint platform: the APIs the app uses | Each says where the app uses it and how long it works; only tenants that are connected are listed | apis | Yes |
 | 388 | A personal access token has reached its end date, and a deployment or a rollback is started | It stops before anything is written and names the token as the reason | expiry | Yes, for a deployment and a rollback |
-| 389 | A changed source or connector rule on a source with many accounts | The plan, the page and the message say that no one changes when it is deployed, when it applies, and how many people have an account there | reach, ruleapproval | Not yet |
+| 389 | A changed source or connector rule on a source with many accounts | The plan, the page and the message say that no one changes when it is deployed, when it applies, and how many people have an account there | reach, ruleapproval | Yes |
 | 390 | The sandbox is also the first tenant of the deployment path | From the sandbox, the next tenant a deployment may start at is compared and planned for. When there is none, the page says that there is nothing to move | notmoved | Yes |
 | 391 | Applications that only the sandbox has, and their feature is off | The comparison names them, and says where to switch them on | notmoved | Not yet |
 | 392 | A new application with an owner, a source and access profiles | Created with those of the target. A rollback deletes it | applications | Yes |
-| 393 | A changed application | Only what differs is sent, access profiles come and go, and a rollback puts it back | applications | Not yet |
+| 393 | A changed application | Only what differs is sent, access profiles come and go, and a rollback puts it back | applications | Yes |
 | 394 | An application SailPoint makes and then refuses to complete | It is taken away again, so that the next try makes no second one | applications | Not yet |
-| 395 | An access profile or a source that an application uses is to be deleted | The plan names the application | applications | Not yet |
+| 395 | An access profile or a source that an application uses is to be deleted | The plan names the application | applications | Yes |
 | 396 | A new object of each kind that has another name in the target | Created there under its name, each link to the right object; the same deployment again has nothing to do; a rollback deletes it | names | Yes: 15 objects of 15 kinds, verified, nothing to do the second time, all 15 deleted by the rollback |
 | 397 | A known object is renamed by hand in the sandbox, in the target, or in both | Still one object; the target keeps the name it has there | names | Yes |
 | 398 | A name with a * finds an object that is in the target already | The plan stops until somebody links it or chooses another name | names, buttons | Yes, in a plan |
 | 399 | A full name in Settings finds an object that is in the target already | Linked, and the plan says to what | names | Not yet |
-| 400 | Two objects of the sandbox would get one name | The plan stops and names both | names | Not yet |
+| 400 | Two objects of the sandbox would get one name | The plan stops and names both | names | Yes |
 | 401 | A text in a workflow, form, create profile or transform is the same words as a name that changes | Asked; changed only with "Change it"; asked once, because the target then has the answer | names, buttons | Yes |
 | 402 | The code of a rule has a name that changes | The plan stops until somebody confirms the code | names | Yes, in a plan |
 | 403 | The membership rule of a role compares with the name of a source | By a field for the source it follows by itself; elsewhere the plan waits for an answer. The source of an account rule is found by its id | names | Yes |
 | 404 | An answer about a name is given by the author, in the app or in policy.json, where no approval is asked for | One approval by somebody else is needed. The plan and the evidence say who answered | names | Yes, in the app |
-| 405 | A cloud rule has a name that Settings would change | It keeps its name, with the reason | names | Not yet |
-| 406 | A known object was deleted in the target by hand | The plan says so and creates it again; after a rollback nothing is said | names | Not yet |
+| 405 | A cloud rule has a name that Settings would change | It keeps its name, with the reason | names | Yes |
+| 406 | A known object was deleted in the target by hand | The plan says so and creates it again; after a rollback nothing is said | names | Yes |
 | 407 | Two stages, each with names of its own | One plan goes through both, each with its names, and both are rolled back | namesflow | Not yet |
-| 408 | Compare, drift, back to how it was, an earlier version and a planned delete of an object with another name | It is one object: never missing, never extra, never to be deleted by mistake | namesflow | Not yet |
+| 408 | Compare, drift, back to how it was, an earlier version and a planned delete of an object with another name | It is one object: never missing, never extra, never to be deleted by mistake | namesflow | Yes |
 | 409 | A change made by hand in production is recorded in Git, and the object has another name there | It goes into the file of the sandbox's name, with the names of the sandbox inside | namesflow | Not yet |
 | 410 | A pipeline without the app, with names per tenant | Without name-pairs.json the plan stops; with the file it knows the objects | names | Yes |
 | 411 | A value per tenant, a secret or a part that stays is set for an object with another name | It is kept under the name of the sandbox and holds under the other one | names | Yes, a value per tenant |
@@ -585,7 +585,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 427 | The developer checks the technical points before anybody is asked to approve | No message and no entry on Approvals before that; the same points are not asked again after planning again | levels | Yes |
 | 428 | An approver who is not technical opens the email, the Approvals page and the plan | A few plain sentences: what, people, existing objects, risk. The technical part is one click away | levels, integrations, screens | Yes |
 | 429 | One, two and three levels | In their order, each asked at their turn, as many as the level asks for, never the same person; the later ones see what was said before | levels, screens | Yes |
-| 430 | Two levels: sent back, planned again, low risk, switched on later | The manager hears nothing when it is sent back; both levels start again; the manager is asked only for the risk chosen | levels | Not yet |
+| 430 | Two levels: sent back, planned again, low risk, switched on later | The manager hears nothing when it is sent back; both levels start again; the manager is asked only for the risk chosen | levels | Yes |
 | 431 | Two levels in a pipeline that is approved in the app | A reviewed pull request is the technical review, and only the manager is asked. Without a review, or reviewed by its author, a colleague is asked | pipelineapp | Not yet |
 | 432 | A manager named in no other list | Can open the app, and has Approvals in the menu | screens | Yes |
 | 433 | A source was renamed in production, in the sandbox, or another source took its first name; code holds its technical name | The first name stays in the code, the right source is meant, and nothing is guessed | names | Yes |
@@ -631,7 +631,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 473 | "Only this copy of the app may deploy" is switched on, then something is planned and something approved earlier is deployed | Both go on. The app's own marker in the tenant is no gap in the export | strict | Yes |
 | 474 | The email to the admins about new approval rules | Says in whole sentences who approves today and who would approve after the change | strict | Not yet |
 | 475 | More people get a role at the deployment than were approved | It stops. The page, the email and the next approval say why: how many were added to the tenant since the plan, with names, and how many were there before and changed | strict | Yes |
-| 476 | A transform or an identity profile changes values, and a role outside the deployment follows them | The manager reads how many people get or lose that role, never "No one gets or loses access" | reach | Not yet |
+| 476 | A transform or an identity profile changes values, and a role outside the deployment follows them | The manager reads how many people get or lose that role, never "No one gets or loses access" | reach | Yes |
 | 477 | It was stopped because of something that is solved when it is planned again | "Changed since the last approval" doesn't name it any more | strict | Not yet |
 | 478 | Strict rules, and the second admin is an admin of the app but not of the SailPoint tenant | Reads the settings without a save button and is told who can change them. Can confirm or refuse what a tenant admin asked for | strict | Not yet |
 | 479 | A manager approves for Production while points need attention | One question says how many points, and no box has to be ticked | levels, screens | Not yet |
@@ -644,9 +644,15 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 486 | Jenkins, GitLab or Azure DevOps: the run of a change failed, and only the faulty file is corrected | The next run takes the whole change along, and not only the corrected file | pipelinefiles | Yes. GitLab |
 | 487 | A deployer, an author or somebody who may only look opens the start page | No button and no page that the server would refuse | screens | Yes |
 | 488 | An owner is found in the target only by the employee number, and the names differ | The plan says who becomes who, so that the developer can choose somebody else | evidence | Not yet |
-| 489 | An access profile nobody has and a group without members are deleted | The plan says that nobody loses access and that it can be undone | reach | Not yet |
+| 489 | An access profile nobody has and a group without members are deleted | The plan says that nobody loses access and that it can be undone | reach | Yes |
 | 490 | A pipeline with one tenant whose connection is called ISC_PRD | It is planned for that tenant and deployed there, and never for the one called ISC_DST | steps | Yes. GitLab and Azure DevOps |
 | 491 | A deployment is rolled back from the pipeline, and then another change is merged | The next plan has only the new change, and not what was rolled back. A change whose run had failed still comes along | pipelinefiles | Yes. GitLab |
 | 492 | policy.json changes in a commit of its own, and a change of objects follows | The new rules count at once, also when the commits were merged as one | steps | Yes. Azure DevOps |
 | 493 | A pipeline whose connection has no tenant, client id or secret | One message names everything that is missing and where to enter it | steps | Yes |
 | 494 | An owner who is not in the target, in a pipeline | It is said once, and no note is asked for it | pipelineapp | Not yet |
+| 495 | An identity profile's priority is taken by another profile between the plan and the deployment | It gets the next free priority, and the activity says so | forum | Not yet |
+| 496 | Earlier versions of one object, with hundreds of deployments | Everybody else can go on working while they are looked up | versions | Not yet |
+| 497 | A plan with nothing to deploy | Said once. Nothing to fix, to leave out or to approve is shown | screens | Not yet |
+| 498 | People lose a role outside the deployment because a value changes | The numbers under Who is affected and the risk count them | secondlist | Not yet |
+| 499 | A profile and its transforms change the same people | They are named once, and All objects in the panel counts each of them once | buttons | Not yet |
+| 500 | An entitlement is missing in the source the object names, and other sources have one with that name | Only the missing one is said | analysis | Not yet |
