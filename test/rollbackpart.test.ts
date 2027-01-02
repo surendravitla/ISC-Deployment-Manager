@@ -95,7 +95,7 @@ test('a newer deployment of one object holds that one only; only a deployer may;
   assert.equal((await rollbackObjects(o(), id, who('dee'))).objects.find((x) => x.key === T[0])!.heldBy, newer);
   await assert.rejects(back(id, [T[0]]), /changed by CHG-4 after this was deployed\. Roll back CHG-4 first/);
   await assert.rejects(back(id), /^EngineError: Held|Held: CHG-4/);
-  await assert.rejects(startRollback(o(), id, who('ann'), 'x', false, false, [T[1]]), /Only members of/);
+  await assert.rejects(startRollback(o(), id, who('ann'), 'x', false, false, [T[1]]), /Only (members of|the people named)/);
   await done(back(id, [T[1]]));
   assert.deepEqual(['One', 'Two', 'Four'].map(value), ['newer', 'old', 'new']);
 });

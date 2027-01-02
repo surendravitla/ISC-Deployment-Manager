@@ -34,7 +34,8 @@ export class AppComponent {
     if (!c.viewOnly && (c.canAuthor || c.canDeploy || c.canAdmin)) {
       if (c.features?.['credential_replace']) all.push({ to: '/credentials', icon: 'key', label: 'Credentials', here: /^\/credentials/ });
       all.push({ to: '/compare', icon: 'compare', label: 'Compare', here: /^\/compare/ });
-      all.push({ to: '/deployment-export', icon: 'branch', label: 'Export to Git', here: /^\/deployment-export/ });
+      // Only authors can read the sandbox for an export.
+      if (c.canAuthor) all.push({ to: '/deployment-export', icon: 'branch', label: 'Export to Git', here: /^\/deployment-export/ });
       all.push({ to: '/deployment-settings', icon: 'gear', label: 'Settings', here: /^\/deployment-settings/ });
     }
     return all;

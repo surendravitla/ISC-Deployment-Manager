@@ -393,7 +393,7 @@
             }
             <p class="quiet small">This fills in the levels and rules further down. Change them so that they no longer fit, and this shows Custom.</p>
           </fieldset>
-          <p class="panel-note">Write people with their user name, email address, display name or uid, and put a comma between two people. When you save, the app looks them up in SailPoint and writes their user name. Empty means everybody who can sign in, and for admins only the SailPoint tenant admins. Groups and their members are managed in SailPoint@if (view()?.groupsFrom; as t) {, in {{ t }}, the tenant people sign in with}.</p>
+          <p class="panel-note">Write people with their user name, email address, display name or uid, and put a comma between two people. When you save, the app looks them up in SailPoint and writes their user name. Empty means everybody who can sign in, and for admins only the SailPoint tenant admins. Groups and their members are managed in SailPoint@if (view()?.groupsFrom; as t) {, in {{ t }}}.</p>
           <div class="scroll" tabindex="0" role="region" aria-label="People and approvals">
             <table class="table w600 edit">
               <thead><tr><th scope="col">Role</th><th scope="col">Governance groups</th><th scope="col">People</th></tr></thead>

@@ -329,7 +329,7 @@ const ORDERED_KEYS = new Set(['approvalSchemes', 'connectionParameters']);
 const ONE_AFTER_THE_OTHER = /^(?:servers|hosts|\w*(?:Servers|Hosts|URLs|Urls))$/;
 
 const ASKED_OF_A_REQUEST = ['commentsRequired', 'denialCommentsRequired', 'reauthorizationRequired', 'requireEndDate'];
-function strip(value: any): any {
+export function strip(value: any): any {
   if (Array.isArray(value)) {
     const items = value.map(strip);
     return items.sort((a, b) => (stable(a) < stable(b) ? -1 : stable(a) > stable(b) ? 1 : 0));

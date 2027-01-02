@@ -39,6 +39,8 @@ export class DeploymentsComponent implements OnInit {
   oldCheck(at: string): boolean { return Date.now() - Date.parse(at) > 12 * 3600_000; }
   readonly rows = signal<DeploymentSummary[]>([]);
   readonly caps = this.frame.caps;
+  /** Looking for changes made outside the app, and accepting them, is for approvers and deployers. */
+  readonly mayDrift = computed(() => !!(this.caps()?.canDeploy || this.caps()?.canApprove));
   readonly scan = signal<ScanResult | null>(null);
   readonly drift = signal<DriftStage[]>([]);
   readonly digest = signal<Digest | null>(null);

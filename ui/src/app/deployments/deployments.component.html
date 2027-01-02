@@ -168,8 +168,10 @@
                         @if (d.latest?.started?.length) { <span class="sub">Watched from now on: {{ kinds(d.latest!.started!) }}</span> }
                       </td>
                       <td><div class="actions right">
+                        @if (mayDrift()) {
                         <button class="btn" type="button" (click)="checkDrift(d.stage)" [disabled]="driftBusy() !== null || d.running">{{ driftBusy() === d.stage ? 'Checking...' : 'Check now' }}</button>
                         @if (d.count && !d.latest?.accepted && !d.onlyDeployments) { <button class="btn" type="button" (click)="acceptDrift(d.stage)" [disabled]="driftBusy() !== null" title="Make the tenant as it is now the starting point">Accept as is</button> }
+                        }
                       </div></td>
                     </tr>
                     @if (driftOpen() === d.stage && d.latest) {

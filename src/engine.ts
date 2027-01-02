@@ -1015,7 +1015,7 @@ async function levelFor(o: EngineOptions, policy: Policy, p: Plan, approvals: Ap
     if (!r.groups.length && !r.users.length) return true;
     const x = await checkRole({ ...policy, roles: { ...policy.roles, approvers: r } }, 'approvers', viewer, c);
     // A group that isn't there, or can't be read: said as it is, or the deployment waits and nobody knows why.
-    if (!x.allowed && !/^Only members of/.test(x.reason ?? '')) broken ||= x.reason ?? '';
+    if (!x.allowed && !/^Only (members of|the people named)/.test(x.reason ?? '')) broken ||= x.reason ?? '';
     return x.allowed;
   };
   if (!turn) return { reason: null, level: null };
@@ -3731,7 +3731,7 @@ export async function saveSettings(o: EngineOptions, viewer: Viewer | null, inpu
   for (const g of new Set(groupsOf(opens.roles))) {
     if (known.has(g.toLowerCase()) || !signIn) continue;
     const why = await groupMembers(signIn, g).then(() => null, (e: Error) => (/^Governance group .* not found in /.test(e.message) ? e.message : null));
-    if (why) throw new EngineError(`Not saved: ${why} Groups are read from the tenant people sign in with. Create the group there first, or correct the name.`, 400);
+    if (why) throw new EngineError(`Not saved: ${why} Governance groups are read from ${signIn.tenantName}. Create the group there first, or correct the name.`, 400);
   }
   // Nor cut the app off from SailPoint: with a wrong proxy nobody could sign in to put it right.
   const net = settings.limits.network;

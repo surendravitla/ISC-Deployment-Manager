@@ -163,7 +163,7 @@ test('a group that does not exist is not saved, since nobody could approve or de
   };
   const wrong = await save('Acme Deployerz');
   assert.equal(wrong.status, 400);
-  assert.match((wrong.body as any).error, /Not saved: Governance group "Acme Deployerz" not found in .* Groups are read from the tenant people sign in with/);
+  assert.match((wrong.body as any).error, /Not saved: Governance group "Acme Deployerz" not found in .* Governance groups are read from /);
   assert.equal((await save('Acme Approvers')).status, 200);
 });
 

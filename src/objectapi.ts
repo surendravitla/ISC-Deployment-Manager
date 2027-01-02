@@ -19,7 +19,7 @@ import { IscClient, IscError } from './client';
 import { getNamed, listNamed } from './endpoints';
 import { plainIds } from './plainids';
 import { GitItem, isRefType as isGitRef } from './gitfiles';
-import { ExportDoc, SpItem, keyOf, stable } from './spconfig';
+import { ExportDoc, SpItem, keyOf, stable, strip } from './spconfig';
 
 /** Types this route writes, in the order they are written (what's used before what uses it). */
 export const OBJECT_ROUTE_ORDER = ['GOVERNANCE_GROUP', 'ACCESS_PROFILE', 'ROLE', 'FORM_DEFINITION', 'WORKFLOW', 'SOD_POLICY', 'LIFECYCLE_STATE'];
@@ -430,12 +430,14 @@ async function createWith(client: IscClient, type: string, body: any, b: any): P
   return id;
 }
 
+/** Not asked for, or switched off: SailPoint gives back either, and the plan calls them the same. So nothing is written, and nothing is reported. */
+const sameHow = (f: string, a: unknown, b: unknown): boolean => same(a, b) || (/^(accessRequest|revocationRequest)Config$/.test(f) && same(strip(a ?? null), strip(b ?? null)));
 const nothingIn = (v: unknown): boolean => v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length);
 
 async function updateOne(client: IscClient, type: string, id: string, body: any, current: any): Promise<{ fields: string[]; notCleared: string[]; kept?: string[] }> {
   const fixed = (FIXED[type] ?? []).filter((f) => body[f] !== undefined && !same(body[f], current?.[f]));
   if (fixed.length) throw new IscError(`${type} "${body.name}": SailPoint doesn't let ${fixed.map(fieldWord).join(' and ')} of an existing one be changed. Give the changed one a new name, or delete it in the target and deploy it again.`);
-  const fields = FIELDS[type].filter((f) => body[f] !== undefined && !(FIXED[type] ?? []).includes(f) && !same(body[f], current?.[f]));
+  const fields = FIELDS[type].filter((f) => body[f] !== undefined && !(FIXED[type] ?? []).includes(f) && !sameHow(f, body[f], current?.[f]));
   const others = fieldsNotKnown(type, body).filter((f) => !same(body[f], current?.[f]));
   if (!fields.length && !others.length) return { fields: [], notCleared: [] };
   const what = `Update ${type} ${body.name}`;

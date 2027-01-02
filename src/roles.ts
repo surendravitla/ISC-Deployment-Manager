@@ -141,10 +141,10 @@ export async function checkRole(policy: Policy, role: RoleName, viewer: Viewer |
       return { allowed: false, open: false, reason: (e as Error).message };
     }
   }
-  const label = { authors: 'create deployments', approvers: 'approve deployments', deployers: 'deploy deployments', admins: 'change settings', viewers: 'open Deployments' }[role];
-  const where = [...rule.groups.map((g) => `the "${g}" governance group`), ...(rule.users.length ? ['the people named in Settings'] : [])].join(' or ');
-  if (role === 'admins') return { allowed: false, open: false, reason: `Only SailPoint tenant admins and members of ${where} can ${label}.` };
-  return { allowed: false, open: false, reason: `Only members of ${where} can ${label}.` };
+  const label = { authors: 'create deployments', approvers: 'approve deployments', deployers: 'deploy and roll back', admins: 'change settings', viewers: 'open Deployments' }[role];
+  const where = [...rule.groups.map((g) => `members of the "${g}" governance group`), ...(rule.users.length ? ['the people named in Settings'] : [])].join(' or ');
+  if (role === 'admins') return { allowed: false, open: false, reason: `Only SailPoint tenant admins and ${where} can ${label}.` };
+  return { allowed: false, open: false, reason: `Only ${where} can ${label}.` };
 }
 
 /** The addresses of the admins, from their groups and the people listed by name. */
