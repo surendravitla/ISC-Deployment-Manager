@@ -12,6 +12,7 @@ import { points } from '../src/priority';
 import { practiceCautions } from '../src/practices';
 import { IscClient } from '../src/client';
 import { Run } from '../src/run';
+import { deployHeldBack } from '../src/pipeline';
 import { technicalName } from '../src/technames';
 import { ownAddress } from '../src/tenantaddress';
 import { item } from '../src/testing/fakeTenant';
@@ -538,4 +539,19 @@ test('a name in production that begins with the name of the sandbox: nothing is 
   assert.deepEqual((p.nameQuestions ?? []).map((q: any) => [q.kind, q.from, q.to]), [['text', 'Money', 'Money PROD']]);
   const again = applyNames({ version: 1, objects: [more('Ask the group Money PROD', 'Ask Money', 'S-WF'), { version: 1, self: { type: 'DELETE' as any, name: 'GOVERNANCE_GROUP::Money PROD' }, object: { key: 'GOVERNANCE_GROUP::Money PROD' } }, item('GOVERNANCE_GROUP', 'Money', { name: 'Money' }, 'S-G')] } as any, new Names([{ type: 'GOVERNANCE_GROUP', from: 'Money', names: { target: 'Money PROD' } }], [], ['target']));
   assert.deepEqual(again.questions, []);
+});
+
+test('what was held back is deployed later under its production name: the sandbox is asked by the name it has there', async () => {
+  build();
+  env.sbx.add(item('TRANSFORM', 'Held-NonProd', { name: 'Held-NonProd', type: 'static', attributes: { value: 'x' } }, 'S-HELD'));
+  env.sbx.add(item('TRANSFORM', 'Fine-NonProd', { name: 'Fine-NonProd', type: 'static', attributes: { value: 'x' } }, 'S-FINE'));
+  policy([{ type: 'TRANSFORM', from: '*-NonProd', names: { target: '*-Prod' } }]);
+  assert.equal((await plan('HELD-1', ['TRANSFORM::Held-NonProd', 'TRANSFORM::Fine-NonProd'])).rc, 0);
+  env.prd.refusedOnImport.add('TRANSFORM::Held-Prod');
+  await ok('approve', '--run', 'runs/HELD-1', '--approver', 'b'); await main(['apply', '--run', 'runs/HELD-1', '--actor', 'd'], say, say);
+  assert.ok(env.prd.objects['TRANSFORM::Fine-Prod'] && !env.prd.objects['TRANSFORM::Held-Prod']);
+  env.prd.refusedOnImport.clear();
+  const out = await deployHeldBack(new Run('runs/HELD-1'), IscClient.fromEnv('ISC_DST'), IscClient.fromEnv('ISC_SRC'), 'dep');
+  assert.deepEqual(out.deployed, ['TRANSFORM::Held-Prod']);
+  assert.ok(env.prd.objects['TRANSFORM::Held-Prod']);
 });

@@ -2342,10 +2342,12 @@ export async function deployHeldBack(run: Run, target: IscClient, source: IscCli
   if (source) {
     say(`Checking that the held-back objects are unchanged in ${source.tenantName}`);
     const planned = run.has('bundle-source.json') ? run.load<ExportDoc>('bundle-source.json') : bundle;
-    const now0 = await exportConfig(source, types, `iscdm held-back check ${run.id}`, undefined, undefined, keys);
-    const a = normalize({ ...planned, objects: planned.objects.filter((it) => keys.includes(keyOf(it))) }, planned.objects, now0.objects);
-    const b = normalize({ ...now0, objects: now0.objects.filter((it) => keys.includes(keyOf(it))) }, now0.objects);
-    for (const k of keys) {
+    // The sandbox knows each of them by its own name.
+    const there = new Map(items.map((it) => [keyOf(it), it.was ?? keyOf(it)])), own = [...there.values()];
+    const now0 = await exportConfig(source, types, `iscdm held-back check ${run.id}`, undefined, undefined, own);
+    const a = normalize({ ...planned, objects: planned.objects.filter((it) => own.includes(keyOf(it))) }, planned.objects, now0.objects);
+    const b = normalize({ ...now0, objects: now0.objects.filter((it) => own.includes(keyOf(it))) }, now0.objects);
+    for (const k of keys.map((x) => there.get(x) ?? x)) {
       const x = Object.entries(a).find(([kk]) => kk.toLowerCase() === k.toLowerCase())?.[1];
       const y = Object.entries(b).find(([kk]) => kk.toLowerCase() === k.toLowerCase())?.[1];
       if (!y) problems.push(`${k} is no longer in ${source.tenantName}.`);
