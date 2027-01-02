@@ -212,8 +212,13 @@ test("a pipeline: a point without a note stops before anybody is asked, and the 
     const made = (await call(admin, 'POST', '/pipeline-keys', { name: 'Git', approve: true })).body;
     vars = { ISCDM_APP_URL: url, ISCDM_APP_KEY: made.key, APPROVE_IN: 'app' };
     env.prd.addIdentity('a'.repeat(32), 'Pat Owner', 'Employees', { name: 'Pat Owner' });
-    const risky = (note = '') => { mkdirSync('config/governance-group', { recursive: true }); writeFileSync('config/governance-group/Acme Crew.json', JSON.stringify({ type: 'GOVERNANCE_GROUP', name: 'Acme Crew', object: { name: 'Acme Crew', description: `x${note.length}`, owner: { type: 'IDENTITY', id: 'a'.repeat(32), name: 'Pat Owner' } } })); commit('avery', `a group\n\n${note}`); };
+    const risky = (note = '', owner = 'Pat Owner') => { mkdirSync('config/governance-group', { recursive: true }); writeFileSync('config/governance-group/Acme Crew.json', JSON.stringify({ type: 'GOVERNANCE_GROUP', name: 'Acme Crew', object: { name: 'Acme Crew', description: `x${note.length}`, owner: { type: 'IDENTITY', id: (owner === 'Pat Owner' ? 'a' : 'b').repeat(32), name: owner } } })); commit('avery', `a group\n\n${note}`); };
     writeFileSync('policy.json', JSON.stringify({ checks: { verify_wait_seconds: 0 }, extras: { features: { git_deploy: true } } })); commit('avery', 'the rules');
+    // Somebody who isn't there has to be changed: no note helps, so none is asked for, and it is said once.
+    risky('', 'Kim Gone');
+    const gone = await step('plan', { TICKET: 'GL-G' });
+    assert.match(gone.out, /BLOCKER: GOVERNANCE_GROUP::Acme Crew: Needs identity "Kim Gone" \(owner\), who doesn't exist in /);
+    assert.doesNotMatch(gone.out, /BLOCKER: No note yet about this point that needs attention: The owner/);
     risky();
     const first = await step('plan', { TICKET: 'GL-N' });
     const md = readFileSync('runs/GL-N/plan.md', 'utf8'), ref = /No note yet\..*`Note ([0-9a-f]{8}): your note`/.exec(md)?.[1];

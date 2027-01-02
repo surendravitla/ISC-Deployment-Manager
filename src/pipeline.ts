@@ -955,7 +955,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   if (o.notes !== undefined) {
     p.notes = notesIn(o.notes);
     // Nobody is asked to approve something its developer hasn't said a word about.
-    const wrote = notesOf(p), without = points(p, []).filter((x) => x.weight === 'break' && !wrote.has(x.ref!));
+    const wrote = notesOf(p), without = points(p).filter((x) => x.weight === 'break' && !wrote.has(x.ref!));
     if (o.needNotes && without.length) p.notesMissing = without.map((x) => ({ ref: x.ref!, text: said(x) }));
   }
   const raised = riskNow(p);

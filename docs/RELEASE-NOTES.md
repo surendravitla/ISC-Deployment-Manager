@@ -218,6 +218,7 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **A pipeline with one tenant.** It always used the connection `ISC_DST`, also when `policy.json` names another one. It uses the one from policy.json now.
 - **Rules merged on their own.** When changes were merged as one commit, without a merge commit, rules in policy.json that were merged
   before still didn't count until something else was deployed. They count at once now. A change still can't bring looser rules for itself.
+- **An owner who isn't in the target** was named twice in a pipeline's log, and a note was asked for that could not help. It is said once now.
 - **Missing connection settings.** The message names all of them at once and says where to enter them.
 - **Laptops with a shared folder.** When one laptop lost its network at a bad moment, a deployment on another could fail with "HTTP 409". It waits up to
   30 seconds now and goes on.
