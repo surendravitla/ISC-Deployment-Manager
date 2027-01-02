@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { afterEach, beforeEach, test } from 'node:test';
-import { looksRenamed, nearlyThere } from '../src/analysis';
+import { looksRenamed, cameLater, nearlyThere } from '../src/analysis';
 import { peopleAffected, riskOf } from '../src/governance';
 import { userPlaces } from '../src/coverage';
 import { likelyFields } from '../src/valuetable';
@@ -81,6 +81,7 @@ test('renamed objects and names that differ by accents are pointed out; unlike o
   assert.deepEqual(looksRenamed(['ROLE::A'], doc(item('ROLE', 'A', { name: 'A' }, 'a')), doc(item('ROLE', 'B', { name: 'B' }, 'b'))), []);
   assert.match(nearlyThere(['ROLE::Vert\u00e9 Team'], doc(role('Verte Team')))[0].text, /the accents differ/);
   assert.match(nearlyThere(['ROLE::verte team'], doc(role('Verte Team')))[0].text, /the capitals differ/);
+  assert.match(cameLater('ROLE::verte team', nearlyThere(['ROLE::verte team'], doc(role('Verte Team')))[0].text, 'acme')!, /^After the approval, somebody created or renamed a role in acme: it is now called "Verte Team"\. This deployment would create "verte team" next to it\. There would be two whose names differ only in capital letters\./);
 });
 
 test('a password in the code of a rule or a token in a transform is said in the plan; tokens, templates and ordinary words are not', () => {

@@ -4,6 +4,7 @@
  */
 import { readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { cameLater } from './analysis';
 import type { IscClient } from './client';
 import type { ExportDoc } from './spconfig';
 import type { Plan, PlanOptions } from './pipeline';
@@ -142,7 +143,7 @@ export async function checkAgain(run: Run, target: IscClient, policy: Policy, so
       solved: [...before].filter(([r]) => !after.has(r)).map(([ref, x]) => ({ ref, text: words(x) })),
       changed: both.filter((y) => !isWorse(y.old, y.x)).map(({ ref, old, x }) => ({ ref, before: words(old), now: words(x), checked: checkedLine(x.proof) })),
       worse: [...both.filter((y) => isWorse(y.old, y.x)).map(({ old, x }) => ({ before: words(old), now: words(x), checked: checkedLine(x.proof) })), ...access, ...(access.length ? [] : moreRisk(p, now))],
-      added: [...[...after].filter(([r, x]) => !before.has(r) && !any.has(r) && !isMembers(x) && (!access.length || !isAccess(x))).map(([, x]) => ({ text: words(x), checked: checkedLine(x.proof) })),
+      added: [...[...after].filter(([r, x]) => !before.has(r) && !any.has(r) && !isMembers(x) && (!access.length || !isAccess(x))).map(([, x]) => ({ text: (x.id?.startsWith('nearly-there:') && cameLater(x.key!, x.text, target.tenantName)) || words(x), checked: checkedLine(x.proof) })),
         // Something that somebody else just made and that the export doesn't have yet says nothing about what was approved.
         ...(now.blockers ?? []).filter((b) => !b.startsWith('Visibility: ') && !stops.includes(b.replace(/\d+/g, '#'))).map((b) => ({ text: plainKeys(b), checked: '' }))],
     };

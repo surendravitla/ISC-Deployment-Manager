@@ -97,7 +97,7 @@ test('names have to match: other capitals or spaces are refused with the right s
   assert.match(await wrong('SOURCE::Acme CRM', named('CONNECTOR_RULE', 'Build Map'), source({ connectorAttributes: { buildMapRule: 'Build map' } })), /Names the rule "Build map" \(connectorAttributes\.buildMapRule\).*"Build Map"/);
   const twin = await planOf('TRANSFORM::Make Login', (e) => { e.prd.add(fixed('make login')); e.sbx.add(fixed('Make Login')); });
   assert.equal(twin.blockers, '');
-  assert.match(twin.said, /TRANSFORM::Make Login is not in the target\. "make login" is there \(the capitals differ\)/);
+  assert.match(twin.said, /TRANSFORM::Make Login is new in the target, but "make login" is there already \(the capitals differ\)/);
 });
 
 test('a rule named in the connection of a source has to be there, also in an operation of a web service', async () => {

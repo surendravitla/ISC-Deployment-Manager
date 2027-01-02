@@ -423,8 +423,15 @@ export function nearlyThere(adds: string[], target: ExportDoc): { id: string; ke
   const there = new Map(target.objects.map((x) => [loosely(keyOf(x)), keyOf(x)]));
   return adds.flatMap((key) => {
     const other = key.startsWith('DELETE::') ? undefined : there.get(loosely(key));
-    return other && other !== key ? [{ id: `nearly-there:${key}`, key, text: `${key} is not in the target. "${nameOf(other)}" is there (${differs(nameOf(key), nameOf(other))}). After this deployment there are two. If they are the same object, give both the same name and plan again.` }] : [];
+    return other && other !== key ? [{ id: `nearly-there:${key}`, key, text: `${key} is new in the target, but "${nameOf(other)}" is there already (${differs(nameOf(key), nameOf(other))}). After this deployment there are two. If they are the same object, give both the same name and plan again.` }] : [];
   });
+}
+
+/** The same, when it came after the approval: whoever approved didn't see it, so it is said what happened. */
+export function cameLater(key: string, text: string, tenant: string): string | null {
+  const m = /but "(.+?)" is there already \(the (capitals|spaces|accents) differ\)/.exec(text), t = (TYPE_LABELS[key.split('::')[0]] ?? 'Object').toLowerCase().replace(/^sod/, 'SoD');
+  if (!m) return null;
+  return `After the approval, somebody created or renamed ${/^[aeiou]/.test(t) ? 'an' : 'a'} ${t} in ${tenant}: it is now called "${m[1]}". This deployment would create "${nameOf(key)}" next to it. There would be two whose names differ only in ${m[2] === 'capitals' ? 'capital letters' : m[2]}. If it is the same one, use the same name in both tenants and plan again. If you want two, plan again and say so in the note.`;
 }
 
 /** What an object is made of, without what names it: two with the same are one that was renamed, or a copy. */
