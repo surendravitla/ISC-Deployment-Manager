@@ -415,6 +415,8 @@ export function importSaid(errors: string[], said: string[], objects: SpItem[] =
   return errors.flatMap((m) => {
     const ref = /Unable to resolve reference for object \[type: (\w+), id: [^,\]]*, name: (.+?)\]/.exec(m);
     if (!ref) return [`SailPoint import check: ${m}`];
+    // It comes with this deployment: another step makes it first, which SailPoint's check of the file can't know.
+    if (objects.some((o) => keyOf(o).toLowerCase() === `${ref[1]}::${ref[2]}`.toLowerCase())) return [];
     const what = `${ref[1]} "${ref[2]}"`;
     return said.some((x) => x.includes(what) || (ref[1] === 'IDENTITY' && x.includes(`"${ref[2]}"`))) ? [] : [`The ${(TYPE_LABELS[ref[1]] ?? ref[1].replace(/_/g, ' ')).toLowerCase()} "${ref[2]}" isn't in the target. ${usedBy(ref[2])} it. Add it to this deployment, or create it there first. SailPoint's import check found this.`];
   });

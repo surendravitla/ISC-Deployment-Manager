@@ -149,10 +149,16 @@ function groupsTogether(all: InBrief['attention'], points: Point[], tenant: stri
 
 /** The same for sources whose connection fails already. */
 function sourcesTogether(all: InBrief['attention'], tenant: string): InBrief['attention'] {
-  const source = (x: InBrief['attention'][number]) => /^Source "(.+?)" already fails its connection test in /.exec(x.text)?.[1], of = all.filter(source);
-  if (of.length < 3) return all;
-  const names = of.map((x) => source(x)!), notes = new Set(of.map((x) => x.note));
-  const one: InBrief['attention'][number] = { ...of[0], parts: of, text: `${n(of.length)} sources already fail their connection test in ${tenant}: ${names.length <= 13 ? names.join(', ') : `${names.slice(0, 12).join(', ')} and ${n(names.length - 12)} more`}. Repair them first. Otherwise the check after the deployment can't tell if this change broke them.`,
-    answer: of.map((x) => x.text).join('\n'), note: notes.size === 1 ? of[0].note : of.filter((x) => x.note).map((x) => `${source(x)}: ${x.note}`).join('\n') || null };
-  return all.flatMap((x) => (x === of[0] ? [one] : of.includes(x) ? [] : [x]));
+  const groups: [RegExp, (count: string, names: string) => string][] = [
+    [/^Source "(.+?)" already fails its connection test in /, (c, l) => `${c} sources already fail their connection test in ${tenant}: ${l}. Repair them first. Otherwise the check after the deployment can't tell if this change broke them.`],
+    [/^Source (.+?): (?:its password|the password \S+|\d+ passwords) (?:is|are) not copied from the sandbox/, (c, l) => `The passwords of ${c} sources are not copied from the sandbox: ${l}. Type them on the deploy screen, or enter them in SailPoint after the deployment.`],
+  ];
+  return groups.reduce((list, [re, line]) => {
+    const source = (x: InBrief['attention'][number]) => re.exec(x.text)?.[1], of = list.filter(source);
+    if (of.length < 3) return list;
+    const names = of.map((x) => source(x)!), notes = new Set(of.map((x) => x.note));
+    const one: InBrief['attention'][number] = { ...of[0], parts: of, text: line(n(of.length), names.length <= 13 ? names.join(', ') : `${names.slice(0, 12).join(', ')} and ${n(names.length - 12)} more`),
+      answer: of.map((x) => x.text).join('\n'), note: notes.size === 1 ? of[0].note : of.filter((x) => x.note).map((x) => `${source(x)}: ${x.note}`).join('\n') || null };
+    return list.flatMap((x) => (x === of[0] ? [one] : of.includes(x) ? [] : [x]));
+  }, all);
 }

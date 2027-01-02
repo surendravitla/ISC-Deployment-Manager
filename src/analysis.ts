@@ -317,7 +317,7 @@ const nameOf = (key: string): string => key.split('::').slice(1).join('::');
 const byKey = (doc: ExportDoc): Map<string, SpItem> => new Map(doc.objects.map((o) => [keyOf(o), o]));
 const refNames = (list: any): string[] => (Array.isArray(list) ? list : []).map((x) => String(x?.name ?? x?.id ?? '')).filter(Boolean).sort();
 const minus = (a: string[], b: string[]): string[] => a.filter((x) => !b.includes(x));
-const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
+const plural = (n: number, one: string, many = `${one}s`): string => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
 
 // ---------------------------------------------------------------- 1. dependencies
 
@@ -943,6 +943,7 @@ const EVENTS: [RegExp, string][] = [
   [/identity-attributes-changed/, "an identity's attributes change (mover, leaver)"],
   [/identity-deleted/, 'an identity is deleted'],
   [/account-aggregation-completed|aggregation/, 'an account aggregation finishes'],
+  [/form-submitted/, 'a person submits a form'],
   [/access-request/, 'an access request is submitted or decided'],
   [/certification/, 'a certification campaign event happens'],
   [/provisioning/, 'provisioning completes'],
@@ -957,7 +958,9 @@ function describeTrigger(t: any): string {
   if (type === 'REQUEST_RESPONSE' || type === 'FORM') return 'When a person submits a form or request';
   const id = String(a.id ?? '');
   const what = EVENTS.find(([re]) => re.test(id))?.[1] ?? (id || 'an event');
-  const filter = a['filter.$'] ?? a.filter;
+  const given = a['filter.$'] ?? a.filter;
+  // Which form it is: an id that says nothing to a reader.
+  const filter = /^\$\[\?\(@\.formDefinitionId == '[0-9a-f-]{36}'\)\]$/i.test(String(given ?? '')) ? '' : given;
   return `When ${what}${filter ? `, if ${filter}` : ''}`;
 }
 

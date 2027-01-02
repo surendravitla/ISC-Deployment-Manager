@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sayOnce } from '../src/pipeline';
-import { points, said } from '../src/priority';
+import { fixesTogether, points, said } from '../src/priority';
 import { planMarkdown } from '../src/pipeline';
 
 const plan = (over: object): any => ({ runId: 'R', target: 'acme-prod', ticket: 'CHG-1', author: 'alex', bundleHash: 'a'.repeat(64), adds: [], modifies: {}, notInBundle: 0, warnings: [], blockers: [], cautions: [], impact: { profiles: {} }, sourcesBefore: [], ...over });
@@ -58,4 +58,15 @@ test('an owner that fits several people is not said to be missing, and quiet sou
     sourcesBefore: ['Acme AD', 'Acme CRM'].map((name) => ({ name, ok: false, detail: 'java.lang.InterruptedException: Timeout waiting for response to message 7 from client x after 31 seconds' })) };
   assert.deepEqual(points(p).map((x) => x.text), ['The owner "kim" of ROLE::A can\'t be matched, because 28 people in acme-prod have the email address "kim@acme.example". Choose the right person.',
     "Acme AD and Acme CRM were already failing before this change: the virtual appliance didn't answer in time. They won't count against this deployment."]);
+});
+
+test('what has to be fixed and is the same for several objects is one line with their names', () => {
+  const cluster = 'needs virtual appliance cluster "Acme VA" (cluster), which acme-prod does not have.', later = 'Entitlements exist only after the first aggregation of their source: deploy the source first, aggregate it, then deploy this.';
+  const lines = ['SOURCE::A: ' + cluster, 'SOURCE::B: ' + cluster, 'ACCESS_PROFILE::P: Needs the entitlement "x" from source "AD", which this deployment creates. ' + later,
+    'ACCESS_PROFILE::Q: Needs the entitlements "y", "z" from source "AD", which this deployment creates. ' + later, 'ROLE::R: something else.'];
+  assert.deepEqual(fixesTogether(lines), ['2 objects (SOURCE::A, SOURCE::B). For each of them: ' + cluster,
+    '2 objects (ACCESS_PROFILE::P, ACCESS_PROFILE::Q). Each of them needs entitlements from the source "AD", which this deployment creates. ' + later.replace('deploy this', 'deploy these'), 'ROLE::R: something else.']);
+  assert.deepEqual(points(plan({ blockers: lines })).map((x) => x.weight), ['fix', 'fix', 'fix']);
+  assert.equal(said({ weight: 'break', from: 'review', key: 'SOURCE::Acme (1)', text: 'Source "Acme (1)" already fails its connection test.' } as any), 'Source "Acme (1)" already fails its connection test.', 'the name once');
+  assert.equal(said({ weight: 'break', from: 'review', key: 'ROLE::A', text: 'Loses people.' } as any), 'ROLE::A: Loses people.');
 });

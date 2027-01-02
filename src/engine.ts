@@ -2845,6 +2845,9 @@ async function takeRecords(o: EngineOptions, key: PipelineKey, b: Record<string,
     const pairs = (Array.isArray(b.pairs) ? b.pairs as NamePair[] : []).slice(0, 50_000).filter((x) => x && NAMEABLE.has(x.type) && word(x.from, 1000) && word(x.fromId, 100) && word(x.to, 1000) && word(x.toId, 100) && !Number.isNaN(Date.parse(x.at)))
       .map(({ type, from, fromId, to, toId, at }) => ({ type, from, fromId, to, toId, at }));
     if (pairs.length && typeof plan.target === 'string') rememberPairs(dataDirOf(o), plan.target, pairs);
+    // What the pipeline's rollback deleted is no longer there, and nobody deleted it by hand.
+    const undone = files['rollback.json'] as { at?: string; deleted?: unknown } | undefined, gone = new Set((texts(undone?.deleted) ? (undone!.deleted as string[]) : []).map((k) => k.toLowerCase()));
+    if (gone.size && typeof plan.target === 'string') forgetPairs(dataDirOf(o), plan.target, pairsFor(dataDirOf(o), plan.target).filter((x) => gone.has(`${x.type}::${x.to}`.toLowerCase()) && !(Date.parse(x.at) > Date.parse(String(undone!.at)))).map((x) => x.toId));
     for (const f of RECORD_JSON) {
       // Approvals given here are the app's to keep, whatever the pipeline has.
       if (files[f] === undefined || (f === 'approvals.json' && link.approveIn === 'app')) continue;

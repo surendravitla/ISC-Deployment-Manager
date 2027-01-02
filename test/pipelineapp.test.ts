@@ -7,6 +7,7 @@ import { AddressInfo } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { sentEmails } from '../src/integrations';
+import { pairsFor } from '../src/names';
 import { forgetPeople } from '../src/pipelinerecords';
 import { handlePipeline, handleRequest, pipelineKey } from '../src/requests';
 import { createApp } from '../server/app';
@@ -201,6 +202,13 @@ test('what a pipeline sends is checked, and its key opens nothing else', { skip 
   assert.deepEqual(kept.filter((f) => /evil|target-before/.test(f)), []);
   assert.equal((await call(admin, 'GET', '')).body[0].pipeline.url, '');
   assert.equal((await send({}, { 'plan.json': { ...plan, created: '2020-01-01T00:00:00Z' } })).status, 409, 'an older plan never replaces a newer one');
+  // What the pipeline deployed is known here, and after its rollback nobody is said to have deleted it by hand.
+  const pair = (to: string, at: string) => ({ type: 'TRANSFORM', from: to, fromId: 'f' + to, to, toId: 't' + to, at }), known = () => pairsFor(o().dataDir, plan.target).map((x) => x.to).sort();
+  const pairs = [pair('Acme One', '2026-01-01T00:00:00Z'), pair('Acme Two', '2026-01-01T00:00:00Z')];
+  assert.equal((await send({ pairs })).status, 200);
+  assert.deepEqual(known(), ['Acme One', 'Acme Two']);
+  assert.equal((await send({ pairs }, { 'rollback.json': { at: '2026-01-02T00:00:00Z', actor: 'x', reason: 'y', restored: [], deleted: ['TRANSFORM::Acme One'], deleteFailed: [], manualCleanup: [], lines: [] } })).status, 200);
+  assert.deepEqual(known(), ['Acme Two']);
   settings({ extras: { features: {} } });
   assert.equal((await send({})).status, 409);
 });

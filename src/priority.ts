@@ -45,7 +45,7 @@ export function points(p: Plan, blockers: string[] = p.blockers ?? []): Point[] 
   // Several people fit: that is not the same as nobody.
   const several = (who: string) => blockers.filter((b) => nobody(b) === who).map((b) => /wasn't matched: (\d+ people in .+? have .+?")\. /.exec(b)?.[1]).find(Boolean);
   const fixes = new Set(blockers.map(nobody).filter((x): x is string => !!x));
-  const out: Point[] = blockers.filter((b) => !nobody(b)).map((text) => ({ weight: 'fix', from: 'blocker', text }));
+  const out: Point[] = fixesTogether(blockers.filter((b) => !nobody(b))).map((text) => ({ weight: 'fix', from: 'blocker', text }));
   for (const who of fixes) { const c = missing.get(who)!; out.push({ weight: 'fix', from: 'caution', text: several(who) ? c.text.replace(/ isn't in .*$/, ` can't be matched, because ${several(who)}. Choose the right person.`) : c.text.replace(/ SailPoint takes no object .*$/, ' Choose another owner or create the identity first.'), id: c.id, key: c.key, ...(c.keys ? { keys: c.keys } : {}) }); }
   const facts: string[] = [], dels = deletedKeys(p).length, access = p.analysis?.access ?? [];
   // Each of them has a point of its own already: how many there are says nothing new.
@@ -115,7 +115,29 @@ export function riskNow(p: Plan): Plan['risk'] {
 }
 
 /** The key in front only where the text doesn't name the object itself. */
-export const said = (x: Point): string => (x.from === 'review' && x.key ? `${x.key}: ${x.text}` : x.text);
+export const said = (x: Point): string => (x.from === 'review' && x.key && !new RegExp(`^[A-Z][a-z]+ "${nameOfKey(x.key).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}" `).test(x.text) ? `${x.key}: ${x.text}` : x.text);
+const nameOfKey = (key: string): string => key.slice(key.indexOf('::') + 2);
+
+/** What has to be fixed, and is the same for several objects: one line with their names. `key` is the object a line is about. */
+export function fixesTogether(lines: string[]): string[] {
+  const part = (b: string): { key: string; why: string; text: (keys: string) => string } | null => {
+    const m = /^([A-Z_]+::.+?): (.+)$/s.exec(b);
+    if (!m) return null;
+    const from = /^Needs the entitlements? .+ from source "(.+?)", (which .+)$/s.exec(m[2]);
+    return from ? { key: m[1], why: `entitlements|${from[1]}|${from[2]}`, text: (l) => `${l}. Each of them needs entitlements from the source "${from[1]}", ${from[2].replace('then deploy this.', 'then deploy these.')}` }
+      : { key: m[1], why: m[2], text: (l) => `${l}. For each of them: ${m[2]}` };
+  };
+  const all = new Map<string, Set<string>>();
+  for (const b of lines) { const x = part(b); if (x) all.set(x.why, (all.get(x.why) ?? new Set()).add(x.key)); }
+  const done = new Set<string>();
+  return lines.flatMap((b) => {
+    const x = part(b), keys = x ? [...all.get(x.why)!] : [];
+    if (!x || keys.length < 2) return [b];
+    if (done.has(x.why)) return [];
+    done.add(x.why);
+    return [x.text(`${keys.length.toLocaleString('en-US')} objects (${keys.slice(0, 5).join(', ')}${keys.length > 5 ? ` and ${keys.length - 5} more` : ''})`)];
+  });
+}
 
 /** What the developer has to check, as one short code: it stays the same while the points do, whatever the numbers in them. */
 export function checkCode(p: Plan): { code: string; count: number } | undefined {
