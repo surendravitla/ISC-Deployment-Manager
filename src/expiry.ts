@@ -61,9 +61,9 @@ export function warningOf(c: Credential, at = new Date()): string | null {
 }
 
 /** Why a deploy until `until` can't be done with this credential, or null. */
-export function endsBefore(c: Credential | null | undefined, until: Date): string | null {
+export function endsBefore(c: Credential | null | undefined, until: Date, at = new Date()): string | null {
   if (!c?.expires || Date.parse(c.expires) > until.getTime()) return null;
-  return ended(c)
+  return ended(c, at)
     ? `The personal access token for ${c.tenant} has ended, on ${day(c.expires)}.`
     : `The personal access token for ${c.tenant} ends on ${day(c.expires)}, before the change window does.`;
 }
@@ -85,7 +85,7 @@ export function windowEnds(policy: Policy, stage: string, at = new Date()): Date
 /** What a plan says about the end of the token it will be deployed with. */
 export function forPlan(c: Credential, policy: Policy, stage: string, at = new Date()): { blocker?: string; caution?: string } {
   const until = windowEnds(policy, stage, at) ?? at;
-  const early = endsBefore(c, until);
+  const early = endsBefore(c, until, at);
   if (early) return { blocker: `${early} ${HOW}` };
   const left = daysLeft(c, at);
   if (left !== null && left < 7) return { caution: `${warningOf(c, at)} Deploy before that, or extend it first.` };
