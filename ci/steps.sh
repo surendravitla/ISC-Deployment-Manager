@@ -3,6 +3,7 @@
 # ci/jenkins fetch the app at a pinned version and call this script:
 #
 #   steps.sh plan       what is deployed: HEAD and BASE (files in Git), or SELECTION (objects of the sandbox)
+#                       MERGED=yes on the main branch, and BEFORE: the commit that branch was on before this push
 #                       PREVIOUS=<ticket> and STAGE=<name>: the same change for the next tenant of the path in policy.json, once
 #                       it was deployed and verified in the one before
 #   steps.sh approve    records APPROVER (several: one on each line) and says how many approvals are still needed
@@ -92,12 +93,17 @@ case "${1:-}" in
       git log --format='%ae%n%ce%n%an' "$BASE..$HEAD" | sort -u > "$RUNS/wrote.txt"
       git log --format='%ae%x09%an%n%ce%x09%cn' "$BASE..$HEAD" | sort -u > "$RUNS/people.txt"
       # The rules come from the branch that is deployed, so a change can't loosen them for itself.
-      # After a merge that is the branch as it was just before it, with the rules merged since the last deployment. Only when
-      # one of those merges also changed config/ do the older rules stay, so that it can't have brought its own.
-      RULES="$BASE"
-      if [ "${MERGED:-}" = yes ] && git rev-parse -q --verify "$HEAD^2" > /dev/null && git merge-base --is-ancestor "$BASE" "$HEAD^1" 2>/dev/null; then
-        RULES=$(git rev-parse "$HEAD^1")
-        for c in $(git rev-list --first-parent "$BASE..$HEAD^1" -- policy.json); do
+      # After a merge that is the branch as it was just before it, with the rules merged since the last deployment: BEFORE when the
+      # tool knows it, or else the first parent of a merge commit. Only when one of those merges also changed config/ do the older
+      # rules stay, so that it can't have brought its own.
+      RULES="$BASE"; at=""
+      if [ "${MERGED:-}" = yes ]; then
+        if [ -n "${BEFORE:-}" ] && [ "$BEFORE" != "$(git rev-parse "$HEAD")" ] && git merge-base --is-ancestor "$BEFORE" "$HEAD" 2>/dev/null; then at="$BEFORE"
+        elif git rev-parse -q --verify "$HEAD^2" > /dev/null; then at=$(git rev-parse "$HEAD^1"); fi
+      fi
+      if [ -n "$at" ] && git merge-base --is-ancestor "$BASE" "$at" 2>/dev/null; then
+        RULES="$at"
+        for c in $(git rev-list --first-parent "$BASE..$at" -- policy.json); do
           git diff --quiet "$c^1" "$c" -- config || RULES="$BASE"
         done
       fi

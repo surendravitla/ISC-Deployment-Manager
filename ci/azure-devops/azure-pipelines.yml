@@ -114,6 +114,7 @@ stages:
                         # What the run before was made for, or else the commit before this one.
                         BASE="$BUILD_SOURCEVERSION^1"
                         if [ "$BUILD_REASON" != PullRequest ]; then
+                          export BEFORE="$(node .iscdm/ci/azure-devops/before-push.js)"
                           before="$(node .iscdm/ci/azure-devops/previous-commit.js)"
                           [ -z "$before" ] || [ "$before" = "$BUILD_SOURCEVERSION" ] || ! git merge-base --is-ancestor "$before" "$BUILD_SOURCEVERSION" 2>/dev/null || BASE="$before"
                         fi

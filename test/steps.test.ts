@@ -72,6 +72,19 @@ test('after a merge the rules merged before it count, unless that merge brought 
   merge('later', () => { file('four'); git('add', '.'); });
   await step('plan', { BASE: both.HEAD, HEAD: git('rev-parse', 'HEAD'), MERGED: 'yes', TICKET: 'CHG3' });
   assert.equal(used(), 2);
+  // Merged without a merge commit: the tool says what the branch was before this push, and rules pushed on their own before it count.
+  git('checkout', '-q', '--', '.');
+  const from = git('rev-parse', 'HEAD');
+  rules(3); git('commit', '-qm', 'rules on their own');
+  const before = git('rev-parse', 'HEAD');
+  file('five'); git('add', '.'); git('commit', '-qm', 'squashed');
+  const squashed = { BASE: from, HEAD: git('rev-parse', 'HEAD'), MERGED: 'yes' };
+  await step('plan', { ...squashed, TICKET: 'CHG4' });
+  assert.equal(used(), 1, 'not told, so the older rules stay');
+  await step('plan', { ...squashed, BEFORE: before, TICKET: 'CHG5' });
+  assert.equal(used(), 3);
+  await step('plan', { ...squashed, BEFORE: from, TICKET: 'CHG6' });
+  assert.equal(used(), 1, 'both in one push: a change brings no rules of its own');
 });
 
 test('nothing changed: every step says so and ends well', { skip }, async () => {

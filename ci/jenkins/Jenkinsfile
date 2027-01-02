@@ -108,7 +108,7 @@ pipeline {
                     # What the last build that went well was made for: a change whose build failed is not deployed yet, so it comes along.
                     BASE="$HEAD^1"; before="${GIT_PREVIOUS_SUCCESSFUL_COMMIT:-${GIT_PREVIOUS_COMMIT:-none}}"
                     [ "$before" = "$HEAD" ] || ! git merge-base --is-ancestor "$before" "$HEAD" 2>/dev/null || BASE="$before"
-                    export BASE MERGED=yes
+                    export BASE MERGED=yes BEFORE="${GIT_PREVIOUS_COMMIT:-}"
                   else export BASE="$(git merge-base "origin/$MAIN_BRANCH" HEAD)"; fi
                   # Another branch is only checked: it is no deployment yet.
                   if [ -z "$DEPLOYS" ]; then unset ISCDM_APP_URL APPROVE_IN; fi

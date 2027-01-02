@@ -94,6 +94,22 @@ test('Azure DevOps: what is new is counted from the run before this one', async 
   server.close();
 });
 
+test('Azure DevOps: the commit the branch was on before this push, whose rules count', async () => {
+  const old = 'a'.repeat(40), asked: string[] = [];
+  let push: unknown = { refUpdates: [{ name: 'refs/heads/other', oldObjectId: 'b'.repeat(40) }, { name: 'refs/heads/main', oldObjectId: old }] };
+  const server = createServer((q, r) => { asked.push(q.url ?? ''); r.setHeader('content-type', 'application/json'); r.end(JSON.stringify(q.url?.includes('/commits/') ? { push: { pushId: 12 } } : push)); });
+  await new Promise<void>((d) => { server.listen(0, '127.0.0.1', d); });
+  const ask = (): Promise<string> => new Promise((done) => {
+    const p = spawn(process.execPath, [resolve(__dirname, '../../ci/azure-devops/before-push.js')], { env: { ...process.env, SYSTEM_COLLECTIONURI: `http://127.0.0.1:${(server.address() as AddressInfo).port}/acme/`, SYSTEM_TEAMPROJECT: 'Acme ISC', BUILD_REPOSITORY_ID: 'r1', BUILD_SOURCEVERSION: 'c1', BUILD_SOURCEBRANCH: 'refs/heads/main', SYSTEM_ACCESSTOKEN: 'x' } });
+    let out = ''; p.stdout.on('data', (d) => { out += d; }); p.on('close', () => done(out));
+  });
+  assert.equal(await ask(), old);
+  assert.deepEqual(asked, ['/acme/Acme%20ISC/_apis/git/repositories/r1/commits/c1?api-version=7.1', '/acme/Acme%20ISC/_apis/git/repositories/r1/pushes/12?includeRefUpdates=true&api-version=7.1']);
+  push = { refUpdates: [{ name: 'refs/heads/main', oldObjectId: '0'.repeat(40) }] }; assert.equal(await ask(), '', 'a new branch');
+  push = {}; assert.equal(await ask(), '', 'not readable');
+  server.close();
+});
+
 test('GitLab: what is new is counted from the last pipeline that went well, by its deploy or its rollback', async () => {
   const good = 'a'.repeat(40), back = 'b'.repeat(40), files: Record<string, string> = { deploy: `${good}\n`, rollback: back };
   let asked = '', said = '';

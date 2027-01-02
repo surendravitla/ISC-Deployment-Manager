@@ -117,7 +117,7 @@ plan:
           [ -n "$before" ] && [ "$before" != "$CI_COMMIT_SHA" ] && git merge-base --is-ancestor "$before" "$CI_COMMIT_SHA" 2>/dev/null || continue
           BASE="$before"; break
         done
-        export BASE MERGED=yes HEAD="$CI_COMMIT_SHA" TITLE="$CI_COMMIT_TITLE" REPOSITORY="$CI_PROJECT_URL"
+        export BASE MERGED=yes BEFORE="${CI_COMMIT_BEFORE_SHA:-}" HEAD="$CI_COMMIT_SHA" TITLE="$CI_COMMIT_TITLE" REPOSITORY="$CI_PROJECT_URL"
       fi
       AUTHOR="$GITLAB_USER_LOGIN" sh .iscdm/ci/steps.sh plan
   artifacts:

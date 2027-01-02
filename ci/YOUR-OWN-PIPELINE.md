@@ -155,7 +155,8 @@ Five things to get right:
 1. **`BASE`.** `HEAD^1` is right when every merge makes one merge commit and every merge is deployed. Otherwise use the
    commit of your last successful deployment, or changes in between are missed.
 2. **`policy.json` comes from `BASE`**, so a change can't loosen the rules for itself. Set `MERGED=yes` when the script deploys the
-   main branch after a merge: rules merged on their own before it then count at once.
+   main branch after a merge: rules merged on their own before it then count at once. When your tool merges without a merge commit, also
+   set `BEFORE` to the commit the main branch was on before this push.
 3. **`APPROVER` and `DEPLOYER` come from the tool**, never from a box somebody can type any name in. The app refuses
    an approver who wrote part of the change, and an approver who deploys.
 4. **Keep the folder `runs/`** between the jobs and afterwards, hidden files included. The deploy needs it, a rollback needs

@@ -216,6 +216,8 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **A change whose pipeline failed was left out.** On GitLab, Jenkins and Azure DevOps the next pipeline planned only its own push, and the
   change of the failed one never reached the tenant. It comes along now. GitLab says so in the log when it finds no earlier pipeline to count from.
 - **A pipeline with one tenant.** It always used the connection `ISC_DST`, also when `policy.json` names another one. It uses the one from policy.json now.
+- **Rules merged on their own.** When changes were merged as one commit, without a merge commit, rules in policy.json that were merged
+  before still didn't count until something else was deployed. They count at once now. A change still can't bring looser rules for itself.
 - **Missing connection settings.** The message names all of them at once and says where to enter them.
 - **Laptops with a shared folder.** When one laptop lost its network at a bad moment, a deployment on another could fail with "HTTP 409". It waits up to
   30 seconds now and goes on.
