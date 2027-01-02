@@ -60,6 +60,11 @@ test('people who hold something whose contents change, or are in a state that do
   const analysis = { access: [{ gained: 3, lost: 2, holders: 50, accessAdded: ['ENTITLEMENT:x'], accessRemoved: [] }, { holders: 900, accessAdded: [], accessRemoved: [] }],
     lifecycle: [{ change: 'changed', changes: ['Now: Disable accounts'], peopleInState: 40 }, { change: 'changed', changes: [], peopleInState: 1000 }], findings: [] } as any;
   assert.equal(peopleAffected(analysis), 95);
+  // A role outside the deployment that people lose because their values change: the same people who get another state.
+  const moved = { access: [], findings: [], stateMoves: [{ profile: 'P', people: 9989 }], roleMoves: [{ role: 'Growth', lose: 9690, gain: 0, about: false }] } as any;
+  assert.equal(peopleAffected(moved), 9989);
+  assert.equal(peopleAffected({ ...moved, stateMoves: [] }), 9690);
+  assert.ok(riskOf(['TRANSFORM::T'], moved).reasons.includes('9,989 people lose access'), JSON.stringify(riskOf(['TRANSFORM::T'], moved)));
 });
 
 test('approval rules of an older version become levels: nobody is asked less than before, and the settings say so', () => {

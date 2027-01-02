@@ -47,13 +47,13 @@ export function useExtraTypes(r: typeof extraReader): void {
 
 /**
  * Values SailPoint keeps up to date by itself while a tenant runs: aggregation bookmarks on sources
- * (cloudCacheUpdate, and delta tokens such as userDeltaToken or groupsDeltaToken) and the identity count of an
- * identity profile. They change with no one touching the configuration, so they never count as a change, and
+ * (cloudCacheUpdate, and delta tokens such as userDeltaToken or groupsDeltaToken), and the identity count of an
+ * identity profile and its last report of people with errors. They change with no one touching the configuration, so they never count as a change, and
  * they are never copied to another tenant: a sandbox's delta token on a target source would make the target's
  * next delta aggregation start from the wrong point. Without one, the next aggregation reads everything again.
  */
 export function isRunState(key: string): boolean {
-  return key === 'cloudCacheUpdate' || key === 'identityCount' || /deltatoken$/i.test(key);
+  return key === 'cloudCacheUpdate' || key === 'identityCount' || key === 'identityExceptionReportReference' || /deltatoken$/i.test(key);
 }
 
 /** Settings SailPoint adds to a source some time after it was made, when it first checks its connection. */

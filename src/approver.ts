@@ -125,8 +125,8 @@ export function inBrief(p: Plan, who = p.author, tenant = p.target, o: BriefOpti
   // Nobody has it and nobody is in it: created again by a rollback, nothing is missing.
   const noOne = (k: string) => !/^(SOURCE|IDENTITY_PROFILE)::/.test(k) && listed.find((r) => r.key === k)?.people === 0;
   const undo = gone.some((k) => !noOne(k) && /^(SOURCE|ROLE|ACCESS_PROFILE|IDENTITY_PROFILE|GOVERNANCE_GROUP)::/.test(k)) ? 'Not everything can be brought back.' : 'It can be undone.';
-  const found = attention.length, because = [found ? `${found === 1 ? 'one point needs' : `${n(found)} points need`} attention` : '', heavy.length ? `it touches ${heavy.map((h) => (/settings$/.test(h) ? h : `${/^([aeiou]|SoD)/.test(h) ? 'an' : 'a'} ${h}`)).join(' and ')}` : ''].filter(Boolean);
-  lines.push({ kind: level === 'high' ? 'bad' : level === 'medium' ? 'warn' : 'ok', label: 'Risk', text: `${upper(level)}${level !== 'low' && because.length ? `, because ${because.join(', and ')}` : ''}. ${undo}` });
+  const found = attention.length, because = [gone.length ? `it deletes ${gone.length === 1 ? 'an object' : `${n(gone.length)} objects`}` : '', found ? `${found === 1 ? 'one point needs' : `${n(found)} points need`} attention` : '', heavy.length ? `it touches ${heavy.map((h) => (/settings$/.test(h) ? h : `${/^([aeiou]|SoD)/.test(h) ? 'an' : 'a'} ${h}`)).join(' and ')}` : ''].filter(Boolean);
+  lines.push({ kind: level === 'high' ? 'bad' : level === 'medium' ? 'warn' : 'ok', label: 'Risk', text: `${upper(level)}${level !== 'low' && because.length ? `, because ${because.length > 2 ? `${because.slice(0, -1).join(', ')}, and ${because.at(-1)}` : because.join(', and ')}` : ''}. ${undo}` });
 
   if (p.sinceApproved?.lines.length) lines.unshift({ kind: 'bad', label: 'Changed since the last approval', text: p.sinceApproved.lines.map((l) => (l.includes('\n') ? `\n${l}` : l)).join('\n').replace(/^\n/, '') });
   for (const x of reviewed(o.approvals ?? [], p.bundleHash, names)) lines.push({ kind: 'ok', label: x.name, text: x.text });

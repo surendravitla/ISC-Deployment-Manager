@@ -67,16 +67,28 @@ export class PeoplePanelComponent implements AfterViewInit {
   private readonly picked = linkedSignal(() => this.object());
   readonly chosen = computed(() => this.picked() || (this.objects().length === 1 ? this.objects()[0].key : ''));
   private readonly inIt = computed(() => (this.groups() ?? []).filter((g) => !this.chosen() || g.key === this.chosen()));
+  /** People of several objects: each counts once. When not all are named, no fewer than the largest group. */
+  private howMany(groups: PeopleGroup[]): number {
+    if (groups.length < 2) return groups[0]?.total ?? 0;
+    return Math.max(new Set(groups.flatMap((g) => g.people.map((p) => p.id))).size, ...groups.map((g) => g.total));
+  }
   readonly kinds = computed(() => {
-    const n = new Map<string, number>();
-    for (const g of this.inIt()) n.set(g.what, (n.get(g.what) ?? 0) + g.total);
-    return [...n].map(([what, total]) => ({ what, total }));
+    const by = new Map<string, PeopleGroup[]>();
+    for (const g of this.inIt()) by.set(g.what, [...(by.get(g.what) ?? []), g]);
+    return [...by].map(([what, groups]) => ({ what, total: this.howMany(groups) }));
   });
   private readonly turned = linkedSignal(() => this.what());
   readonly kind = computed(() => (this.kinds().some((k) => k.what === this.turned()) ? this.turned() : this.kinds()[0]?.what ?? ''));
   private readonly shown = computed(() => this.inIt().filter((g) => g.what === this.kind()));
-  readonly rows = computed<Row[]>(() => this.shown().flatMap((g) => g.people.map((p) => ({ ...p, object: splitKey(g.key).name }))));
-  readonly total = computed(() => this.shown().reduce((n, g) => n + g.total, 0));
+  readonly rows = computed<Row[]>(() => {
+    const by = new Map<string, Row>();
+    for (const g of this.shown()) for (const p of g.people) {
+      const had = by.get(p.id), name = splitKey(g.key).name;
+      if (!had) by.set(p.id, { ...p, object: name }); else if (!had.object.split(', ').includes(name)) had.object += `, ${name}`;
+    }
+    return [...by.values()];
+  });
+  readonly total = computed(() => this.howMany(this.shown()));
   readonly query = computed(() => (this.shown().length === 1 ? this.shown()[0].query ?? '' : ''));
   readonly looked = computed(() => (this.shown().length === 1 ? this.shown()[0].lookedAt : undefined));
   readonly list = new ListView<Row>(() => this.rows(), (p) => `${p.name} ${p.user ?? ''} ${p.email ?? ''}`, undefined, 20);

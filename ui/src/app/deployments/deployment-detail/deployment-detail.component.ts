@@ -197,15 +197,26 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
 
   /** What the checks said, worst first: to fix, needs attention, and what is only good to know, folded. */
   private readonly weighed = (w: 'fix' | 'break' | 'look') => (this.data()?.points ?? []).filter((x) => x.weight === w);
-  readonly fixes = computed(() => this.weighed('fix'));
+  /** Why there is nothing to deploy: said once at the top. Then there is nothing to fix, to leave out or to approve either. */
+  readonly nothing = computed(() => (this.data()?.status === 'Nothing to deploy' ? (this.data()!.approval.planBlockers.find((b) => b.startsWith('Nothing to deploy'))?.replace(/^Nothing to deploy: ?/, '') || 'The target already matches this plan.') : null));
+  readonly sentence = (x: string) => x.charAt(0).toUpperCase() + x.slice(1);
+  readonly fixes = computed(() => this.weighed('fix').filter((x) => !this.nothing() || !x.text.startsWith('Nothing to deploy')));
   readonly breaks = computed(() => this.weighed('break'));
   readonly smaller = computed(() => this.weighed('look'));
   readonly smallerList = new ListView(() => this.smaller(), (x) => x.text, undefined, 10);
   readonly allFixes = signal(false);
   readonly allBreaks = signal(false);
   readonly secretsToEnter = computed(() => { const p = this.data()?.plan; return p ? (p.coverage?.secrets ?? []).filter((x) => x.state === 'enter').length : 0; });
-  readonly gained = computed(() => (this.analysis()?.access ?? []).reduce((n, r) => n + (r.gained ?? 0), 0));
-  readonly lost = computed(() => (this.analysis()?.access ?? []).reduce((n, r) => n + (r.lost ?? 0), 0));
+  /** Roles that are not in the deployment, which people get or lose because it gives them other values. */
+  private readonly otherRoles = computed(() => (this.analysis()?.roleMoves ?? []).filter((m) => !(this.analysis()?.access ?? []).some((r) => r.key === `ROLE::${m.role.replace(/^ROLE::/, '')}`)));
+  private readonly gains = computed(() => [...(this.analysis()?.access ?? []).map((r) => r.gained ?? 0), ...this.otherRoles().map((m) => m.gain)].filter((n) => n > 0));
+  private readonly losses = computed(() => [...(this.analysis()?.access ?? []).map((r) => r.lost ?? 0), ...this.otherRoles().map((m) => m.lose)].filter((n) => n > 0));
+  readonly gained = computed(() => this.gains().reduce((n, x) => n + x, 0));
+  readonly lost = computed(() => this.losses().reduce((n, x) => n + x, 0));
+  /** Somebody who gets two roles is in both numbers. */
+  private readonly countedFor = (n: number): string => (n > 1 ? `Added up over ${n} roles and access profiles: somebody can be counted more than once` : 'People, through roles and access profiles');
+  readonly gainedHow = computed(() => this.countedFor(this.gains().length));
+  readonly lostHow = computed(() => this.countedFor(this.losses().length));
 
   /** "Waiting for one approver" and the like, over the approval facts. */
   full(user: string | null | undefined): string { return user ? this.data()?.names?.[user.toLowerCase()] ?? user : ''; }
@@ -479,7 +490,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   readonly leaveOutable = computed(() => {
     const d = this.data();
     // A later stage takes the whole verified bundle, so nothing is left out of it.
-    if (!d || d.deploy || d.plan.previousRun) return [] as string[];
+    if (!d || d.deploy || d.plan.previousRun || this.nothing()) return [] as string[];
     const fromBlockers = d.approval.planBlockers.map((b) => /^(WORKFLOW::[^:]+): SailPoint has switched off/.exec(b)?.[1]).filter((k): k is string => !!k);
     const fromCautions = (d.plan.cautions ?? []).filter((c) => c.id.startsWith('http:')).flatMap((c) => c.keys ?? [c.key]);
     const fromNotes = (d.plan.kept ?? []).map((n) => /^(WORKFLOW::.+?) has an HTTP action/.exec(n)?.[1]).filter((k): k is string => !!k);
@@ -862,6 +873,12 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   });
   readonly timesFrom = computed(() => { const t = this.whenItApplies(); return [...(t.includes('6:00 PM') ? [{ label: 'Managing Roles', url: 'https://documentation.sailpoint.com/saas/help/access/roles.html' }] : []), ...(t.includes('8:00 AM') ? [{ label: 'Processing Identity Data', url: 'https://documentation.sailpoint.com/saas/help/setup/identity_processing.html' }] : [])]; });
   readonly untouching = computed(() => (this.analysis()?.reach ?? []).filter((r) => r.people === 0 && !r.later));
+  /** A profile and the transforms it uses change the same people in the same way: said once, and the others point to it. */
+  readonly sameAs = computed(() => {
+    const first = new Map<string, string>(), out = new Map<string, string>();
+    for (const r of this.touching()) { if (!r.says?.length) continue; const all = JSON.stringify(r.says), had = first.get(all); if (had) out.set(r.key, had); else first.set(all, r.key); }
+    return out;
+  });
   readonly reachList = new ListView(() => this.touching(), this.named, this.kindOf);
   readonly accessList = new ListView(() => this.analysis()?.access ?? [], this.named, this.kindOf);
   readonly coverageList = new ListView(() => this.analysis()?.coverage ?? [], this.named, this.kindOf);

@@ -14,7 +14,9 @@ export interface Risk {
   reasons: string[];
 }
 
-const gainLose = (a: Analysis | undefined, one: boolean): string => { const g = (a?.access ?? []).some((r) => r.gained), l = (a?.access ?? []).some((r) => r.lost), end = one ? 's' : ''; return g && !l ? `gain${end} access` : l && !g ? `lose${end} access` : g ? `gain${end} or lose${end} access` : `get${end} other access`; };
+/** Roles outside the deployment that people get or lose because it gives them other values. */
+const otherRoles = (a: Analysis | undefined) => (a?.roleMoves ?? []).filter((m) => !(a?.access ?? []).some((r) => r.key === `ROLE::${m.role.replace(/^ROLE::/, '')}`));
+const gainLose = (a: Analysis | undefined, one: boolean): string => { const g = (a?.access ?? []).some((r) => r.gained) || otherRoles(a).some((m) => m.gain), l = (a?.access ?? []).some((r) => r.lost) || otherRoles(a).some((m) => m.lose), end = one ? 's' : ''; return g && !l ? `gain${end} access` : l && !g ? `lose${end} access` : g ? `gain${end} or lose${end} access` : `get${end} other access`; };
 
 const TYPE_WEIGHT: Record<string, number> = {
   RULE: 3, CONNECTOR_RULE: 3, WORKFLOW: 3, SOD_POLICY: 3, LIFECYCLE_STATE: 3, SOURCE: 3, IDENTITY_PROFILE: 3,
@@ -36,7 +38,7 @@ export function riskOf(keys: string[], analysis: Analysis | undefined): Risk {
   if (people) {
     const add = Math.min(5, Math.ceil(people / 100));
     score += add;
-    reasons.push(`${people === 1 ? '1 person' : `${people} people`} ${gainLose(analysis, people === 1)}`);
+    reasons.push(`${people === 1 ? '1 person' : `${people.toLocaleString('en-US')} people`} ${gainLose(analysis, people === 1)}`);
   }
   // Only what was found raises the risk, and nothing that can't be checked.
   const high = (analysis?.findings ?? []).filter((f) => f.level === 'high' && /^f-/.test(f.id ?? 'f-') && f.id !== 'f-hidden-rule').length;
@@ -68,13 +70,14 @@ export interface RequirementState extends ApprovalRequirement {
 
 /**
  * People whose access changes: those who gain or lose a role, those who hold something whose contents change, those in a lifecycle
- * state that does something else from now on, and those who get another state (the highest number it can be, where only some were looked at). Somebody can be counted under several objects.
+ * state that does something else from now on, and those who get another state or another role because their values change (the highest number it can be, where only some were looked at). Somebody can be counted under several objects.
  */
 export function peopleAffected(analysis: Analysis | undefined): number {
   if (!analysis) return 0;
   const access = (analysis.access ?? []).reduce((sum, r) => sum + (r.gained ?? 0) + (r.lost ?? 0) + (r.accessAdded.length || r.accessRemoved.length ? r.holders ?? 0 : 0), 0);
   const states = (analysis.lifecycle ?? []).reduce((sum, r) => sum + (r.change === 'changed' && r.changes.length ? r.peopleInState ?? 0 : 0), 0);
-  return access + states + (analysis.stateMoves ?? []).reduce((sum, r) => sum + (r.most ?? r.people), 0);
+  // The same people get another state and other roles when their values change: counted once.
+  return access + states + Math.max((analysis.stateMoves ?? []).reduce((sum, r) => sum + (r.most ?? r.people), 0), ...otherRoles(analysis).flatMap((m) => [m.gain, m.lose]));
 }
 
 /** Groups named by any approval requirement, so approvals can record membership when they're made. */
