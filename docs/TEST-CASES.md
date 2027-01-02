@@ -643,7 +643,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 485 | A source or workflow says which column or answer field fills which attribute, such as userName | It is not taken for a user name, an address or a password that is missing | coverage | Not yet |
 | 486 | Jenkins, GitLab or Azure DevOps: the run of a change failed, and only the faulty file is corrected | The next run takes the whole change along, and not only the corrected file | pipelinefiles | Yes. GitLab |
 | 487 | A deployer, an author or somebody who may only look opens the start page | No button and no page that the server would refuse | screens | Yes |
-| 488 | An owner is found in the target only by the employee number, and the names differ | The plan says who becomes who, so that the developer can choose somebody else | evidence | Not yet |
+| 488 | An owner is found in the target only by the employee number, and the names differ | The plan says who becomes who, so that the developer can choose somebody else | evidence | Yes |
 | 489 | An access profile nobody has and a group without members are deleted | The plan says that nobody loses access and that it can be undone | reach | Yes |
 | 490 | A pipeline with one tenant whose connection is called ISC_PRD | It is planned for that tenant and deployed there, and never for the one called ISC_DST | steps | Yes. GitLab and Azure DevOps |
 | 491 | A deployment is rolled back from the pipeline, and then another change is merged | The next plan has only the new change, and not what was rolled back. A change whose run had failed still comes along | pipelinefiles | Yes. GitLab |
@@ -656,3 +656,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 498 | People lose a role outside the deployment because a value changes | The numbers under Who is affected and the risk count them | secondlist | Not yet |
 | 499 | A profile and its transforms change the same people | They are named once, and All objects in the panel counts each of them once | buttons | Not yet |
 | 500 | An entitlement is missing in the source the object names, and other sources have one with that name | Only the missing one is said | analysis | Not yet |
+| 501 | Rollback, and the earlier owner of a changed object is gone from SailPoint | The owner stays, the rest of the object and everything else goes back, and the page says so | rollbackpart | Not yet |
+| 502 | Rollback, and SailPoint refuses one object | The others go back. That one is named with SailPoint's reason | rollbackpart | Not yet |
+| 503 | A rollback stops part-way | The page says what SailPoint answered, and that rolling back again goes on with what is left | rollbackpart | Not yet |
+| 504 | A password policy that names a hundred sources is planned | Their connections are not tested, and the plan doesn't take longer | analysis | Not yet |

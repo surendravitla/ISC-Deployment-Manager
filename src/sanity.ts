@@ -66,12 +66,12 @@ async function again<T>(test: () => Promise<T>): Promise<T> {
  * Tests source connections, a few at a time. With names, only those sources; without, all of them.
  * Each test makes the source's connector contact its system, so plans test only related sources.
  */
-export async function checkSources(client: IscClient, names?: string[], concurrency = 12, deep = false): Promise<SourceCheck[]> {
+export async function checkSources(client: IscClient, names?: string[], concurrency = 12, deep = false, told?: (done: number, all: number) => void): Promise<SourceCheck[]> {
   if (names && names.length === 0) return [];
   const api = client.api(SourcesApi);
   const sources = (await listSources(client)).filter((src) => !names || names.includes(src.name));
   const results: SourceCheck[] = new Array(sources.length);
-  let next = 0;
+  let next = 0, done = 0;
   const worker = async () => {
     while (next < sources.length) {
       const i = next++;
@@ -118,6 +118,7 @@ export async function checkSources(client: IscClient, names?: string[], concurre
         }
       }
       results[i] = row;
+      if (++done % 10 === 0 && done < sources.length) told?.(done, sources.length);
     }
   };
   await Promise.all(Array.from({ length: Math.min(concurrency, sources.length) }, worker));

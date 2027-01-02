@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { AppliedSubstitution } from './governance';
 import { makeDir, writeAtomic } from './shared';
 import { readText } from './text';
-import { ExportDoc, SpItem, keyOf } from './spconfig';
+import { ExportDoc, SpItem, isRunState, keyOf } from './spconfig';
 
 /** One rule: a name, or a name with one * in it, and what it is called in each tenant or stage. `type` empty: every kind. */
 export interface NameRule { type: string; from: string; names: Record<string, string> }
@@ -168,6 +168,8 @@ export function applyNames(doc: ExportDoc, names: Names, answers: Record<string,
       const t = typeof n.type === 'string' ? n.type : '', out: Record<string, any> = {};
       for (const [k, v] of Object.entries(n)) {
         const p = path ? `${path}.${k}` : k;
+        // SailPoint's own notes, such as its last report on an identity profile, are not deployed: a name in them asks nobody anything.
+        if (isRunState(k)) { out[k] = v; continue; }
         if (k === 'stringValue' && type === 'ROLE' && /source\.?_?name|^source$/i.test(String(n.key?.property ?? '').replace(/^attribute\./, ''))) out[k] = is('SOURCE', v, undefined, p);
         else if (k === 'name' && path && (NAMEABLE.has(t) || t === 'RULE')) out[k] = is(t, v, n.id, p);
         else if (k === 'name' && path && t === 'LIFECYCLE_STATE' && typeof v === 'string' && v.includes(' / ')) out[k] = nameOf(names.key(`LIFECYCLE_STATE::${v}`));

@@ -496,7 +496,10 @@ function whyOf(run: Run, label: string, events: ReturnType<Run['events']>): stri
     if (!left.length) return null;
     return `${left.length === 1 ? '1 object' : `${left.length} objects`} this deployment added ${left.length === 1 ? 'is' : 'are'} still there: ${left.slice(0, 3).map(plainKeys).join(', ')}${left.length > 3 ? ` and ${left.length - 3} more` : ''}.${r!.deleteWaitsUntil && resumeTimers.has(`${run.id}:cleanup`) ? ' The app tries again by itself.' : ''}`;
   }
-  if (label === 'Rollback stopped part-way') return 'The rollback was cut off before its end. Roll back again: it goes on with what is left.';
+  if (label === 'Rollback stopped part-way') {
+    const last = [...events].reverse().find((x) => ['restored-objects', 'rollback-stopped'].includes(x.event)) as { error?: string } | undefined;
+    return last?.error ? `The rollback stopped: ${plainError(last.error).slice(0, 400)}${/[.!?]$/.test(last.error) ? '' : '.'} Roll back again once that is solved: it goes on with what is left.` : 'The rollback was cut off before its end. Roll back again: it goes on with what is left.';
+  }
   if (label !== 'Deploy stopped part-way') return null;
   const e = [...events].reverse().find((x) => x.event === 'deploy-failed') as { error?: string; errors?: string[] } | undefined;
   const said = e?.error || e?.errors?.[0];

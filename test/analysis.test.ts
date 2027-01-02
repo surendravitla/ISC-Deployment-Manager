@@ -5,6 +5,7 @@
  */
 import { inBrief } from '../src/approver';
 import { Run } from '../src/run';
+import { relatedSources } from '../src/pipeline';
 import assert from 'node:assert/strict';
 import { nameThem, PeopleGroup } from '../src/named';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -330,4 +331,9 @@ test('a new SoD policy that is a search: how many people break it is counted wit
   assert.deepEqual([of('Acme Fred'), of('Acme By id')], [1, undefined]);
   const people = inBrief(p).lines.find((l) => l.label === 'People')!.text;
   assert.match(people, /^No one gets or loses access\. The app could not count how many people violate the SoD policies\./);
+});
+
+test('a password policy that names many sources does not make the plan test the connection of each', () => {
+  const doc = { version: 1, objects: [item('PASSWORD_POLICY', 'Acme Policy', { name: 'Acme Policy', sources: [{ type: 'SOURCE', name: 'One' }, { type: 'SOURCE', name: 'Two' }] }), item('ROLE', 'Acme Role', { accessProfiles: [], entitlements: [{ type: 'ENTITLEMENT', sourceName: 'HR' }] })] } as any;
+  assert.deepEqual(relatedSources(doc, ['PASSWORD_POLICY::Acme Policy', 'ROLE::Acme Role']), ['HR']);
 });

@@ -109,14 +109,17 @@ export function inBrief(p: Plan, who = p.author, tenant = p.target, o: BriefOpti
     others ? `Details of up to ${some(others, 'person', 'people')} can change.` : '', fed.length ? `${come ? some(come, 'person comes', 'people come') : 'People come'} from this source.` : ''].filter(Boolean).join(' ') });
 
   if (create.length) lines.push({ kind: 'ok', label: 'New', text: `${upper(named(create))}.` });
-  if (change.length) lines.push({ kind: 'warn', label: 'Changed', text: `${upper(named(change))}.` });
+  const own = (p.modifies['IDENTITY_OBJECT_CONFIG::Identity'] ?? []).map((c) => /^objectAttributeDetails\[([^\]]+)\]/.exec(c.path)?.[1]).filter((x, i, l): x is string => !!x && l.indexOf(x) === i);
+  if (change.length) lines.push({ kind: 'warn', label: 'Changed', text: `${upper(named(change))}.`.replace(/the identity attributes Identity/i, (t) => { const s = own.length ? `the identity attribute${own.length === 1 ? '' : 's'} ${few(own)}` : 'the identity attributes'; return t.startsWith('T') ? upper(s) : s; }) });
   if (gone.length) lines.push({ kind: 'bad', label: 'Deleted', text: `${upper(named(gone, 10))}.` });
   if (!change.length && !gone.length) lines.push({ kind: 'ok', label: 'Existing objects', text: `Nothing in ${tenant} is changed or deleted.` });
 
   const rules = [...create, ...change].filter((k) => k.startsWith('CONNECTOR_RULE::')).map(nameOf);
   if (rules.length) lines.push({ kind: 'ok', label: 'In SailPoint', text: `SailPoint will also ask for approval of ${rules.length === 1 ? 'this rule' : 'these rules'} in the tenant.` });
 
-  const notes = notesOf(p), breaks = points(p, []).filter((x) => x.weight === 'break');
+  // An owner that has to be chosen first is the developer's to fix, with the reason: nobody approves before that.
+  const chosen = new Set(points(p).filter((x) => x.weight === 'fix' && x.id).map((x) => x.id));
+  const notes = notesOf(p), breaks = points(p, []).filter((x) => x.weight === 'break' && !(x.id && chosen.has(x.id)));
   const each = breaks.map((x) => { const note = notes.get(x.ref!); return { ref: x.ref!, kind: kindOf(x.proof), text: plainKeys(said(x)), checked: checkedLine(x.proof), call: x.proof?.call ?? null, answer: x.proof?.answer ?? null, note: note?.text ?? null, by: note ? called(names, note.by) : null, fact: x.fact ?? null, step: ((st) => (st ? `${st.text} ${called(names, st.person || st.by)} does it.` : null))(o.steps?.find((s) => s.ref === x.ref)) }; });
 
   const attention = sourcesTogether(groupsTogether(each, breaks, tenant), tenant);

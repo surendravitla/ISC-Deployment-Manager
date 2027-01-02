@@ -37,7 +37,9 @@ export const oddNames = (items: SpItem[]): Caution[] => items.flatMap((it) => {
 
 const SAME = 4;
 /** The same words about four objects or more are said once, with their names: three hundred lines are read by nobody. */
-export function saidOnce(cautions: Caution[]): Caution[] {
+export function saidOnce(every: Caution[]): Caution[] {
+  // An object with the name of the sandbox is there and a second one is made: said by the names already, and not again by its content.
+  const twice = new Set(every.filter((c) => c.id.startsWith('name-twice:')).map((c) => c.key)), cautions = every.filter((c) => !(c.id.startsWith('renamed:') && twice.has(c.key)));
   const groups = new Map<string, Caution[]>();
   const sigOf = (c: Caution) => (c.key && c.text.startsWith(c.key) ? `${c.id.split(':')[0]}|${c.text.slice(c.key.length)}` : '');
   for (const c of cautions) { const s = sigOf(c); if (s) groups.set(s, [...(groups.get(s) ?? []), c]); }

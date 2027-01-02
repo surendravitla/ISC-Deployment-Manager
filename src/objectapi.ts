@@ -652,6 +652,8 @@ export async function applyObjects(client: IscClient, items: SpItem[], target: E
     matched?: string[];
     /** Before writing an object: a reason to hold it back without touching it (null: go ahead). */
     preHold?: (key: string) => string | null;
+    /** A rollback: everything was there before, so each object stands for itself. One that can't be written stops none of the others. */
+    alone?: boolean;
     /** Held back earlier in this deploy (by an import, say): what needs one of these is held back too. */
     heldBefore?: HeldBack[];
   } = {}): Promise<{ changes: ObjectChange[]; heldBack: HeldBack[]; error?: string; cause?: unknown }> {
@@ -677,8 +679,9 @@ export async function applyObjects(client: IscClient, items: SpItem[], target: E
     for (const it of next) heldKeys.add(keyOf(it).toLowerCase());
     more = next.length > 0;
   }
-  const problems = (await Promise.all(sorted.filter((it) => !heldKeys.has(keyOf(it).toLowerCase())).map(async (it) => (await translate(it, r, true)).problems))).flat();
-  if (problems.length) return { changes: [], heldBack: [], error: `These references couldn't be found in ${client.tenantName}, so this step wrote nothing:\n  - ${problems.join('\n  - ')}` };
+  const lacking = new Map<string, string[]>();
+  const problems = (await Promise.all(sorted.filter((it) => !heldKeys.has(keyOf(it).toLowerCase())).map(async (it) => { const l = (await translate(it, r, true)).problems; if (l.length) lacking.set(keyOf(it), l); return l; }))).flat();
+  if (problems.length && !o.alone) return { changes: [], heldBack: [], error: `These references couldn't be found in ${client.tenantName}, so this step wrote nothing:\n  - ${problems.join('\n  - ')}` };
 
   const changes: ObjectChange[] = [];
   const heldBack: HeldBack[] = [];
@@ -694,13 +697,13 @@ export async function applyObjects(client: IscClient, items: SpItem[], target: E
       continue;
     }
     // Something it needs was held back: hold it back too, so nothing points at a version that isn't there.
-    const needs = refsTo(it).find((ref) => [...(o.heldBefore ?? []), ...heldBack].some((h) => h.key.toLowerCase() === ref.toLowerCase()));
+    const needs = o.alone ? undefined : refsTo(it).find((ref) => [...(o.heldBefore ?? []), ...heldBack].some((h) => h.key.toLowerCase() === ref.toLowerCase()));
     if (needs) {
       say(`Holding back ${key}: it needs ${needs}, which was held back`);
       hold({ key, reason: `It needs ${needs}, which was held back.`, because: needs });
       continue;
     }
-    const early = o.preHold?.(key) ?? null;
+    const early = o.preHold?.(key) ?? (o.alone ? lacking.get(key)?.join(' ') : null) ?? null;
     if (early) {
       say(`Holding back ${key}: ${early}`);
       hold({ key, reason: early });

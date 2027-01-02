@@ -14,6 +14,8 @@ const zoneOf = (t: Tenant): string => ZONES.find((z) => String(t.baseUrl ?? '').
 /** Code is never changed by the app. */
 const CODE = new Set(['RULE', 'CONNECTOR_RULE']);
 export const VALUE = 'Address of the tenant';
+/** What stands there in an address that names no tenant. */
+const NO_TENANT = new Set(['api', 'www', 'login', 'tenant', 'your-tenant', 'yourtenant', 'tenantname', 'tenant-name']);
 
 /**
  * Writes the target's address where the sandbox's own one stands. `skip`: places where Settings gave a value, which counts. `other`: objects
@@ -27,7 +29,7 @@ export function ownAddress(bundle: ExportDoc, from: Tenant | null, to: Tenant, s
     if (key.startsWith('DELETE::') || !/identitynow|\.sailpoint/i.test(JSON.stringify(it.object ?? null))) return it;
     const text = (v: string, path: string): string => v.replace(ANY, (all, name: string, rest: string) => {
       const who = name.toLowerCase();
-      if (who === target || set.has(`${key}|${path}`)) return all;
+      if (who === target || NO_TENANT.has(who) || set.has(`${key}|${path}`)) return all;
       if (who !== mine || code) { if (!other.some((x) => x.key === key && x.tenant === who)) other.push({ key, path, tenant: who, code: code && who === mine }); return all; }
       const now = rest.toLowerCase() === SIGN_IN ? `${to.name}${rest}` : `${to.name}${/^\.api\./i.test(rest) ? '.api' : ''}.${zone}`;
       applied.push({ key, path, from: all, to: now, value: VALUE });

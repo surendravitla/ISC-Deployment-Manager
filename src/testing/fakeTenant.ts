@@ -157,6 +157,8 @@ export class FakeTenant {
   metadata: { key: string; name: string; values: { value: string; name?: string }[] }[] = [];
   /** Fields refused in a PATCH, as SailPoint does it: the whole call, without saying which. */
   refusedFields = new Set<string>();
+  /** People who can't own anything any more: an object that names one of these ids as its owner is refused. */
+  refusedOwners = new Set<string>();
   /** Names whose next PATCH is answered 200 and changes nothing. */
   ignorePatch = new Set<string>();
   /** Objects whose first delete is answered with "done" and does nothing, as SailPoint does now and then. */
@@ -664,6 +666,7 @@ export class FakeTenant {
         if (!key) return this.send(res, 404, { error: 'not found' });
         const it = this.objects[key];
         const b = json();
+        if ([...this.refusedOwners].some((o) => JSON.stringify(b).includes(`"${o}"`))) return this.send(res, 400, { message: 'Please fix the following validation errors before updating your workflow', details: { 'Error 1': 'Provided identity is either invalid or not found.' } });
         if (this.failWrites.has(it.self!.name!)) return this.send(res, this.failStatus, { error: 'simulated failure' });
         if (type === 'SOD_POLICY' && m === 'PATCH' && (it.object as any)?.type === 'GENERAL') return this.send(res, 400, { error: 'Illegal attempt to modify Sod Policy' });
         if (type === 'SOD_POLICY' && m === 'PUT' && (it.object as any)?.type !== 'GENERAL') return this.send(res, 500, { error: 'An internal fault occurred.' });

@@ -319,7 +319,8 @@ export function relatedSources(bundle: ExportDoc, keys: Iterable<string>): strin
     const k = keyOf(it);
     if (!want.has(k)) continue;
     if (k.startsWith('SOURCE::')) out.add(k.slice(8));
-    walk(it.object ?? {});
+    // A password policy names every source it holds for, a hundred of them at times, and changes nothing about how they connect.
+    if (!k.startsWith('PASSWORD_POLICY::')) walk(it.object ?? {});
   }
   return [...out].sort();
 }
@@ -746,7 +747,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   const related = relatedSources(bundle, touched);
   if (scope === 'all') say('Testing every source connection');
   else if (scope === 'related' && related.length) say(`Testing ${related.length === 1 ? 'the connection of 1 related source' : `connections of ${related.length} related sources`}`);
-  const sourcesBefore = scope === 'none' ? [] : await checkSources(target, scope === 'all' ? undefined : related, 6, deep);
+  const sourcesBefore = scope === 'none' ? [] : await checkSources(target, scope === 'all' ? undefined : related, 6, deep, (done, all) => say(`Testing the connections of sources: ${done} of ${all}`));
   let importCheck: Plan['importCheck'];
   const via = o.deployVia ?? 'auto';
   say('Working out routes, secrets and the deploy order');
@@ -1742,6 +1743,13 @@ export function holdBackReason(key: string, e: unknown): string | null {
   if (key.startsWith('CONNECTOR_FILE::') && (e as IscError)?.edgeRefusal) return (e as IscError).message;
   const p = (e as IscError)?.plain;
   return p?.category === 'feature_disabled' ? p.text : null;
+}
+
+/** SailPoint refuses what was there before, for good: a person who is gone, a value it no longer takes. Anything that passes stops the rollback as usual, and it goes on later. */
+export function notTakenBack(key: string, e: unknown): string | null {
+  const x = e as IscError;
+  if (!(x instanceof IscError) || x.credentials || x.edgeRefusal || ![400, 404, 409, 422].includes(x.status ?? 0) || pauseReasonOf(e)) return null;
+  return (x.plain?.text ?? x.message).replace(new RegExp(`^${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}: `), '');
 }
 
 /** A paused deploy's journal, or null. */
@@ -2887,6 +2895,19 @@ async function rollbackNow(run: Run, target: IscClient, actor: string, reason: s
   // With hundreds of objects, people want to see how far it is.
   let soFar = 0;
   const putBackSoFar = () => { writing(); touch.wrote = true; soFar++; if (soFar % 25 === 0) o.say?.(`Put back ${soFar.toLocaleString('en-US')} of ${all.objects.length.toLocaleString('en-US')} objects`); };
+  /** What SailPoint refused is written once more with the owner it has now, if it had another: people leave. The rest is said, and nothing else waits for it. */
+  const refusedBack = async (held: HeldBack[], list: SpItem[], current: ExportDoc, handlers?: Parameters<typeof applyObjects>[5] extends infer T ? T extends { handlers?: infer H } ? H : never : never): Promise<void> => {
+    for (const h of held) {
+      const it = list.find((x) => keyOf(x) === h.key)!, now = current.objects.find((x) => keyOf(x).toLowerCase() === h.key.toLowerCase())?.object as any, was = it.object as any;
+      const field = ['owner', 'ownerRef'].find((f) => was?.[f]?.name && now?.[f]?.name && String(was[f].name).toLowerCase() !== String(now[f].name).toLowerCase());
+      if (field) {
+        const again = await applyObjects(target, [{ ...it, object: { ...was, [field]: now[field] } } as SpItem], current, null, () => undefined, { ...(handlers ? { handlers } : {}), matched: [...ownIds, String(now[field].id ?? '')], alone: true, holdBack: notTakenBack, onWriting: writing, onWritten: putBackSoFar });
+        if (again.error) throw new IscError(`Rollback: ${again.error}`);
+        if (!again.heldBack.length) { notWhole.push({ key: h.key, fields: ['owner'], reason: `Everything is as before, but the owner stays ${now[field].name}. SailPoint doesn't accept the earlier owner, ${was[field].name}, any more.` }); continue; }
+      }
+      notWhole.push({ key: h.key, fields: ['everything'], reason: `It stays as this deployment left it. SailPoint refused the earlier version: ${h.reason}` });
+    }
+  };
   const restoreOwn = async (list: SpItem[]): Promise<void> => {
     if (!list.length) return;
     const policy = o.policy;
@@ -2897,13 +2918,22 @@ async function rollbackNow(run: Run, target: IscClient, actor: string, reason: s
       run, target, source: null, policy, dataDir: dataDirOfRun(run), bundle: snapshot, before: snapshot, inputs: {}, rollback: true,
       audit: (event, data) => run.audit(event, actor, { ...data, rollback: true }),
     });
-    const out = await applyObjects(target, list, current, null, () => undefined, { handlers, matched: ownIds, onWriting: writing, onWritten: putBackSoFar });
-    run.audit('restored-objects', actor, { objects: out.changes.map(changeLine), error: out.error ?? null, own: true });
+    const out = await applyObjects(target, list, current, null, () => undefined, { handlers, matched: ownIds, alone: true, holdBack: notTakenBack, onWriting: writing, onWritten: putBackSoFar });
+    run.audit('restored-objects', actor, { objects: out.changes.map(changeLine), error: out.error ?? null, own: true, ...(out.heldBack.length ? { refused: out.heldBack.map((h) => `${h.key}: ${h.reason}`) } : {}) });
     if (out.error) {
       const lost = /secret/i.test(out.error);
       throw new IscError(`Rollback: ${out.error}${lost ? ' A secret SailPoint dropped during the deploy can\'t be brought back by a rollback: enter it again in SailPoint.' : ''}`);
     }
+    await refusedBack(out.heldBack, list, current, handlers);
     result = result ?? { jobId: '', status: 'COMPLETE' };
+  };
+  /** One object SailPoint refuses fails its whole import: the others go in without it, and it is said. False when none of them went in. */
+  const importedBack = async (list: SpItem[], first: ImportOutcome): Promise<boolean> => {
+    const parts = await importInParts(target, restore, list, first, `iscdm-rollback-${run.id}`, o.say ?? (() => undefined));
+    run.audit('restored-objects', actor, { objects: parts.imported.map((k) => `imported ${k}`), refused: parts.held.map((h) => `${h.key}: ${h.reason}`) });
+    if (!parts.imported.length && list.length > 1) return false;
+    for (const h of parts.held) notWhole.push({ key: h.key, fields: ['everything'], reason: `It stays as this deployment left it. ${h.reason}` });
+    return true;
   };
   // Sources first: an identity profile can't be put back on a source the deployment left unusable.
   await restoreOwn(ownItems.filter((it) => keyOf(it).startsWith('SOURCE::')));
@@ -2916,7 +2946,7 @@ async function rollbackNow(run: Run, target: IscClient, actor: string, reason: s
       const res = await following(job, run, actor, () => importConfig(target, { ...restore, objects: imp }, { name: `iscdm-rollback-${run.id}`, ...job }));
       touch.wrote = true;
       run.audit('imported', actor, { rollback: true, importJob: res.jobId, status: res.status, errors: res.errors.length });
-      if (res.status !== 'COMPLETE' || res.errors.length) {
+      if ((res.status !== 'COMPLETE' || res.errors.length) && !(await importedBack(imp, res))) {
         throw new IscError(`Rollback import ${res.jobId} ended with ${res.status}${res.errors.length ? `:\n  - ${res.errors.map((m) => `${m.type}: ${m.text}`).join('\n  - ')}` : ''}`);
       }
       result = { jobId: res.jobId, status: res.status };
@@ -2924,9 +2954,10 @@ async function rollbackNow(run: Run, target: IscClient, actor: string, reason: s
     if (objs.length) {
       const types = [...new Set(['SOURCE', 'IDENTITY_PROFILE', ...typesNeeded(objs), ...objs.map((it) => keyOf(it).split('::')[0])])];
       const current = await exportConfig(target, types, `iscdm rollback ${run.id}`, undefined, undefined, objs.map(keyOf));
-      const out = await applyObjects(target, objs, current, null, undefined, { matched: ownIds, onWriting: writing, onWritten: putBackSoFar });
-      run.audit('restored-objects', actor, { objects: out.changes.map(changeLine), error: out.error ?? null });
+      const out = await applyObjects(target, objs, current, null, undefined, { matched: ownIds, alone: true, holdBack: notTakenBack, onWriting: writing, onWritten: putBackSoFar });
+      run.audit('restored-objects', actor, { objects: out.changes.map(changeLine), error: out.error ?? null, ...(out.heldBack.length ? { refused: out.heldBack.map((h) => `${h.key}: ${h.reason}`) } : {}) });
       if (out.error) throw new IscError(`Rollback: ${out.error}`);
+      await refusedBack(out.heldBack, objs, current);
       result = result ?? { jobId: '', status: 'COMPLETE' };
     }
   } else if (restore.objects.length && method === 'spconfig') {
@@ -2935,7 +2966,7 @@ async function rollbackNow(run: Run, target: IscClient, actor: string, reason: s
     const res = await following(job, run, actor, () => importConfig(target, restore, { name: `iscdm-rollback-${run.id}`, ...job }));
     touch.wrote = true;
     run.audit('imported', actor, { rollback: true, importJob: res.jobId, status: res.status, errors: res.errors.length });
-    if (res.status !== 'COMPLETE' || res.errors.length) {
+    if ((res.status !== 'COMPLETE' || res.errors.length) && !(await importedBack(restore.objects, res))) {
       throw new IscError(`Rollback import ${res.jobId} ended with ${res.status}${res.errors.length ? `:\n  - ${res.errors.map((m) => `${m.type}: ${m.text}`).join('\n  - ')}` : ''}`);
     }
     result = { jobId: res.jobId, status: res.status };

@@ -157,3 +157,38 @@ test('the command line: --only with names, a name with a comma in it, and what s
   assert.equal(await next(), 0, said.join('|'));
   assert.deepEqual(['One', 'Two', 'Four'].map(value), ['old', 'old', 'old']);
 });
+
+test('somebody who owned an object is gone: the owner stays, the rest of it and everything else goes back', async () => {
+  for (const f of [env.sbx, env.prd]) { f.addIdentity('now-1', 'here.now', 'Employees', {}); f.addIdentity('gone-1', 'left.long.ago', 'Employees', {}); }
+  const role = (id: string, description: string, owner: { id: string; name: string }, name = 'Acme Owned') => item('ROLE', name, { description, enabled: true, requestable: false, accessProfiles: [], entitlements: [], owner: { type: 'IDENTITY', ...owner } }, id);
+  env.sbx.add(role('S-OWN', 'new', { id: 'now-1', name: 'here.now' })); env.prd.add(role('P-OWN', 'old', { id: 'gone-1', name: 'left.long.ago' }));
+  env.sbx.add(role('S-BAD', 'new', { id: 'now-1', name: 'here.now' }, 'Acme Refused')); env.prd.add(role('P-BAD', 'old', { id: 'now-1', name: 'here.now' }, 'Acme Refused'));
+  const id = await deployed('GONE-1', ['ROLE::Acme Owned', 'ROLE::Acme Refused', 'TRANSFORM::One', 'TRANSFORM::Three']);
+  env.prd.refusedOwners.add('gone-1'); env.prd.failWrites.add('Acme Refused'); env.prd.failStatus = 400;
+  await done(startRollback(o(), id, who('dee'), 'test', true, true));
+  const d: any = await getDeployment(o(), id, who('dee')), has = (k: string) => env.prd.objects[k]?.object as any;
+  assert.equal(d.status, 'Rolled back');
+  assert.deepEqual([has('ROLE::Acme Owned').description, has('ROLE::Acme Owned').owner.name, value('One'), value('Three')], ['old', 'here.now', 'old', undefined]);
+  const said = new Map(d.rollback.notPutBack.map((x: any) => [x.key, x.reason]));
+  assert.match(String(said.get('ROLE::Acme Owned')), /the owner stays here\.now\. SailPoint doesn't accept the earlier owner, left\.long\.ago, any more/);
+  assert.match(String(said.get('ROLE::Acme Refused')), /^It stays as this deployment left it\. SailPoint refused the earlier version: /);
+  assert.ok(!d.rollback.restored.includes('ROLE::Acme Owned') && d.rollback.restored.includes('TRANSFORM::One'), d.rollback.restored.join());
+});
+
+test('SailPoint refuses one of several objects of an import: the others go back, and that one is named', async () => {
+  const id = await deployed('IMP-1', ['TRANSFORM::One', 'TRANSFORM::Two', 'TRANSFORM::Four']);
+  env.prd.refusedOnImport.add('TRANSFORM::Two');
+  await done(startRollback(o(), id, who('dee'), 'test', true, true));
+  assert.deepEqual([value('One'), value('Two'), value('Four')], ['old', 'new', 'old']);
+  const d: any = await getDeployment(o(), id, who('dee'));
+  assert.deepEqual(d.rollback.notPutBack.map((x: any) => x.key), ['TRANSFORM::Two']);
+  assert.deepEqual(d.rollback.restored, ['TRANSFORM::Four', 'TRANSFORM::One']);
+});
+
+test('a rollback that SailPoint interrupts says why on the page, and goes on with what is left', async () => {
+  const id = await deployed('STOP-1', ['TRANSFORM::One', 'ROLE::Acme Role', 'ACCESS_PROFILE::Acme Access']);
+  const run = new Run(join(o().runsDir, id));
+  run.save('rolling-back.json', { at: new Date().toISOString() });
+  run.audit('restored-objects', 'dee', { objects: [], error: 'ROLE::Acme Role: SailPoint is not available (HTTP 503).' });
+  assert.match(String((await getDeployment(o(), id, who('dee')) as any).why), /^The rollback stopped: .*not available \(HTTP 503\)\. Roll back again once that is solved: it goes on with what is left\.$/);
+});
