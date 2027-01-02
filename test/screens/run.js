@@ -683,6 +683,7 @@ async function main() {
     // ------------------------------------------------------------------ people with fewer rights
     const viewer = await signIn('casey-jones');
     check('a viewer sees only Deployments in the header', (await viewer.locator('.links a').allInnerTexts()).join('|') === 'Deployments', (await viewer.locator('.links a').allInnerTexts()).join('|'));
+    check('and no button for changes made outside the app', !(await viewer.getByRole('button', { name: /^(Check now|Accept as is)$/ }).count()));
     check('a viewer has no New deployment button', await viewer.locator('text=New deployment').count() === 0);
     await viewer.goto(`${w.url}/#/deployment-settings`);
     await viewer.waitForSelector('[role=alert]');

@@ -3,6 +3,7 @@
  * access-profile impact, SoD, workflows, lifecycle states, sources, coverage, Configuration Hub draft
  * issues, and rollback deleting what a deployment added.
  */
+import { inBrief } from '../src/approver';
 import { Run } from '../src/run';
 import assert from 'node:assert/strict';
 import { nameThem, PeopleGroup } from '../src/named';
@@ -314,4 +315,19 @@ test('names of people: page by page up to the most, moves first, and a search th
   assert.deepEqual(await of(0), [], 'switched off');
   fail = true;
   assert.deepEqual(await of(1000), [['Are in it', 0], ['Lose it', 0], ['Get it', 0]]);
+});
+
+test('a new SoD policy that is a search: how many people break it is counted with that search, and nobody is said to lose access', async () => {
+  const { sbx, prd } = env;
+  prd.addIdentity('f1', 'Acme Finance Approver', 'Staff', { dept: 'Finance', lcs: 'active' });
+  prd.addIdentity('f2', 'Fred Finance', 'Staff', { dept: 'Finance', lcs: 'active' });
+  const query = (name: string, policyQuery: string) => sbx.add(item('SOD_POLICY', name, { type: 'GENERAL', policyQuery, state: 'ENFORCED' }));
+  writeFileSync('select.txt', 'SOD_POLICY::Acme Fred\nSOD_POLICY::Acme By id\n');
+  query('Acme Fred', 'name:"Fred Finance"'); query('Acme By id', `id:${'a'.repeat(32)}`);
+  assert.equal(await cli('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
+  await cli('plan', '--bundle', 'bundle.json', '--run', 'runs/SODQ', '--ticket', 'SODQ', '--author', 'avery');
+  const p = json('runs/SODQ/plan.json'), of = (n: string) => p.analysis.sod.find((x: any) => x.policy === n)?.newlyViolating;
+  assert.deepEqual([of('Acme Fred'), of('Acme By id')], [1, undefined]);
+  const people = inBrief(p).lines.find((l) => l.label === 'People')!.text;
+  assert.match(people, /^No one gets or loses access\. The app could not count how many people violate the SoD policies\./);
 });

@@ -85,7 +85,7 @@ export function inBrief(p: Plan, who = p.author, tenant = p.target, o: BriefOpti
   const lines: InBrief['lines'] = [], people: InBrief['people'] = [];
 
   const access = (Array.isArray(p.analysis?.access) ? p.analysis!.access : []).filter((r) => typeof r?.key === 'string'), listed = Array.isArray(p.analysis?.reach) ? p.analysis!.reach! : [];
-  const reach = listed.filter((r) => !/^(ROLE|ACCESS_PROFILE)::/.test(r.key)), others = Math.max(0, ...reach.filter((r) => !r.later).map((r) => r.people ?? 0)), unknown = listed.some((r) => r.people === null) || access.some((r) => r.predictable === false);
+  const reach = listed.filter((r) => !/^(ROLE|ACCESS_PROFILE)::/.test(r.key)), others = Math.max(0, ...reach.filter((r) => !r.later).map((r) => r.people ?? 0)), unknown = listed.some((r) => r.people === null && !r.key.startsWith('SOD_POLICY::')) || access.some((r) => r.predictable === false);
   const gives = (l: unknown): string[] => (Array.isArray(l) ? l : []).filter((x): x is string => typeof x === 'string').map((x) => x.replace(/^[A-Z_]+:/, ''));
   const few = (l: string[]) => and(l.length <= 4 ? l : [...l.slice(0, 3), `${n(l.length - 3)} more`]);
   const sentences: string[] = [];
@@ -105,6 +105,7 @@ export function inBrief(p: Plan, who = p.author, tenant = p.target, o: BriefOpti
   const fed = p.rename?.feeds ?? [], come = fed.reduce((x, f) => x + (f.people ?? 0), 0);
   lines.push({ kind: lost ? 'bad' : sentences.length || others || fed.length || unknown ? 'warn' : 'ok', label: 'People', text: [
     ...(sentences.length ? [...sentences.slice(0, 5), ...(sentences.length > 5 ? [`And ${n(sentences.length - 5)} more changes of access, in the technical details.`] : [])] : [unknown ? 'The app could not count who gets or loses access.' : 'No one gets or loses access.']),
+    listed.some((r) => r.people === null && r.key.startsWith('SOD_POLICY::')) ? 'The app could not count how many people violate the SoD policies.' : '',
     others ? `Details of up to ${some(others, 'person', 'people')} can change.` : '', fed.length ? `${come ? some(come, 'person comes', 'people come') : 'People come'} from this source.` : ''].filter(Boolean).join(' ') });
 
   if (create.length) lines.push({ kind: 'ok', label: 'New', text: `${upper(named(create))}.` });

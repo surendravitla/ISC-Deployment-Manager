@@ -869,6 +869,9 @@ function violates(access: Set<string>, sides: { left: string[]; right: string[] 
   return sides.left.length > 0 && sides.right.length > 0 && sides.left.some(has) && sides.right.some(has);
 }
 
+/** The search a policy consists of. One that names something by its id means nothing in another tenant. */
+const queryOf = (policy: any): string => (String(policy?.type ?? '').toUpperCase() === 'GENERAL' && !/\b(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\b/i.test(String(policy?.policyQuery ?? '')) ? String(policy?.policyQuery ?? '').trim() : '');
+
 async function sodImpact(inp: AnalysisInput, s: Searcher, exp: Record<string, Set<string>>, gainers: Gainer[]): Promise<SodImpact[]> {
   const bundle = byKey(inp.bundle);
   const target = byKey(inp.target);
@@ -907,6 +910,11 @@ async function sodImpact(inp: AnalysisInput, s: Searcher, exp: Record<string, Se
       row.newlyViolating = newQ === afterQ ? row.violatorsAfter : await s.count(newQ);
       row.sample = (await s.find(newQ)).map((x) => x.name);
       s.group(`SOD_POLICY::${name}`, 'Newly break it', row.newlyViolating, newQ);
+    } else if (p.change !== 'existing' && queryOf(p.after)) {
+      // A policy that is a search: the same search says who it would flag.
+      const b = p.before ? queryOf(p.before) : '', newQ = b ? `(${queryOf(p.after)}) AND NOT (${b})` : queryOf(p.after);
+      const counted = await s.count(newQ).then((x) => x, () => undefined);
+      if (counted !== undefined) { row.newlyViolating = counted; row.sample = counted ? (await s.find(newQ)).map((x) => x.name) : []; s.group(`SOD_POLICY::${name}`, 'Newly break it', counted, newQ); }
     } else if (p.change === 'existing' && inp.options?.sodTenant && sides.left.length && sides.right.length && gainers.length) {
       // Unchanged policy: people who gain one side and already hold the other.
       const side = (names: string[]) => `(${names.map((n) => `@access(name.exact:${q(n)})`).join(' OR ')})`;
