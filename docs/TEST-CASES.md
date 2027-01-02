@@ -663,3 +663,4 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 505 | A workflow with an approval step that was saved before SailPoint filled in where the request comes from | The check after the deployment passes, and planned again there is nothing to deploy | approvalstep | Not yet |
 | 506 | A person stands in a workflow by id, and the user name has other capitals in the other tenant | No change | approvalstep | Not yet |
 | 507 | A step of a workflow where no parameter was chosen | No parameter is called missing | everyfeature | Not yet |
+| 508 | The name in production begins with the name of the sandbox, such as HR and HR PROD | Nothing is asked where the new name stands already, and the object can be deleted | names | Not yet |

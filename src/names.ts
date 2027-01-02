@@ -159,6 +159,8 @@ export function applyNames(doc: ExportDoc, names: Names, answers: Record<string,
   const changing = new Map([...loose].filter((x): x is [string, string] => x[1] !== null && x[1] !== x[0] && x[0].trim().length > 2));
 
   const objects = doc.objects.map((it: SpItem): SpItem => {
+    // What is deleted is chosen in the target, under the name it has there.
+    if (keyOf(it).startsWith('DELETE::')) return it;
     const key = keyOf(it), type = typeOf(key), to = names.key(key, it.self?.id), at = (path: string, from: string, next: string): string => { if (from !== next) applied.push({ key: to, path, from, to: next, value: 'Name in the target' }); return next; };
     const is = (kind: string, name: unknown, id: unknown, path: string): unknown => (typeof name === 'string' ? at(path, name, names.of(kind, name, typeof id === 'string' ? id : undefined)?.to ?? name) : name);
     const walk = (n: any, path: string): any => {
@@ -199,7 +201,8 @@ export function applyNames(doc: ExportDoc, names: Names, answers: Record<string,
       if (out !== v) at(path, v, out);
       if (path === 'name' || !changing.size || /(?:^|\.)(?:description|label|title)$/i.test(path)) return out;
       for (const [from, next] of changing) {
-        if (!holds(out, from)) continue;
+        // "HR PROD" has the name "HR" in it, and is the new name already.
+        if (!places(out, from, next).length) continue;
         // A whole value is a question everywhere: a create profile or a transform can hold the name of a source as a plain text.
         const speaks = SPEAKS.has(type) || out === from;
         // With SailPoint's addition behind it, it is the technical name of a source, which is looked up by itself.
@@ -242,16 +245,17 @@ export function backNames(rules: NameRule[], pairs: NamePair[], tenants: string[
   return new Names(exact, [], [HERE], undefined, cloud);
 }
 
-/** Where a name stands in a text as a word of its own. */
-function places(text: string, name: string): number[] {
+/** Where a name stands in a text as a word of its own, and not as a part of the other name `next`. */
+function places(text: string, name: string, next = ''): number[] {
   const out: number[] = [];
   for (let i = text.indexOf(name); i >= 0; i = text.indexOf(name, i + name.length)) if (!/[\p{L}\p{N}]/u.test(text[i - 1] ?? '') && !/[\p{L}\p{N}]/u.test(text[i + name.length] ?? '')) out.push(i);
-  return out;
+  const at = next === name ? -1 : next.indexOf(name);
+  return at < 0 ? out : out.filter((i) => i < at || !text.startsWith(next, i - at));
 }
 /** Every place where the name stands is part of a technical name. */
 const technical = (text: string, name: string): boolean => { const l = places(text, name); return l.length > 0 && l.every((i) => /^ \[source(?:-[A-Za-z0-9]+)?\]/i.test(text.slice(i + name.length))); };
 const holds = (text: string, name: string): boolean => places(text, name).length > 0;
-const swap = (text: string, name: string, next: string): string => places(text, name).reverse().reduce((t, i) => `${t.slice(0, i)}${next}${t.slice(i + name.length)}`, text);
+const swap = (text: string, name: string, next: string): string => places(text, name, next).reverse().reduce((t, i) => `${t.slice(0, i)}${next}${t.slice(i + name.length)}`, text);
 
 function collect(n: any, type: string, say: (type: string, name: string, id?: string) => void): void {
   if (Array.isArray(n)) { n.forEach((x) => collect(x, type, say)); return; }
@@ -276,7 +280,7 @@ export function answeredThere(n: NamesApplied, there: ExportDoc): Record<string,
     if (q.answer || !q.path) continue;
     const is = at(cur, 't', q.key, q.path);
     if (is === undefined) continue;
-    if (q.kind === 'code') { if (is === at(mine, 's', q.key, q.path)) out[q.id] = 'yes'; } else if (q.kind === 'text') { if (holds(is, q.from)) out[q.id] = 'no'; else if (holds(is, q.to)) out[q.id] = 'yes'; }
+    if (q.kind === 'code') { if (is === at(mine, 's', q.key, q.path)) out[q.id] = 'yes'; } else if (q.kind === 'text') { if (places(is, q.from, q.to).length) out[q.id] = 'no'; else if (holds(is, q.to)) out[q.id] = 'yes'; }
   }
   return out;
 }

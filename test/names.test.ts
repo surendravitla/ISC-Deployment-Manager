@@ -529,3 +529,13 @@ test('the technical name of a source that was renamed since: in production, in t
   rule('Old', 'HR-NonProd [source]');
   assert.match((await plan('E6', ['CONNECTOR_RULE::Old'])).blockers.join(), /another source is called HR-NonProd now, so the app can't tell which source is meant/);
 });
+
+test('a name in production that begins with the name of the sandbox: nothing is asked about the new name, and it can be deleted', async () => {
+  const more = (d: string, name: string, id: string) => item('WORKFLOW', name, { name, description: '', enabled: false, trigger: { type: 'EVENT', attributes: { id: 'idn:identity-created' } }, definition: { start: 'Say', steps: { Say: { actionId: 'sp:send-email', attributes: { body: d } }, End: { type: 'success' } } } }, id);
+  env.sbx.add(item('GOVERNANCE_GROUP', 'Money', { name: 'Money', description: 'x', owner }, 'S-G')); env.sbx.add(more('Ask the group Money', 'Ask Money', 'S-WF'));
+  policy([{ type: 'GOVERNANCE_GROUP', from: 'Money', names: { target: 'Money PROD' } }]);
+  const p = await plan('PRE-1', ['GOVERNANCE_GROUP::Money', 'WORKFLOW::Ask Money']);
+  assert.deepEqual((p.nameQuestions ?? []).map((q: any) => [q.kind, q.from, q.to]), [['text', 'Money', 'Money PROD']]);
+  const again = applyNames({ version: 1, objects: [more('Ask the group Money PROD', 'Ask Money', 'S-WF'), { version: 1, self: { type: 'DELETE' as any, name: 'GOVERNANCE_GROUP::Money PROD' }, object: { key: 'GOVERNANCE_GROUP::Money PROD' } }, item('GOVERNANCE_GROUP', 'Money', { name: 'Money' }, 'S-G')] } as any, new Names([{ type: 'GOVERNANCE_GROUP', from: 'Money', names: { target: 'Money PROD' } }], [], ['target']));
+  assert.deepEqual(again.questions, []);
+});
