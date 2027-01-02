@@ -34,7 +34,7 @@ export function paramRefs(definition: unknown): string[] {
   const out = new Set<string>();
   const walk = (v: unknown) => {
     if (Array.isArray(v)) v.forEach(walk);
-    else if (isObj(v)) for (const [k, x] of Object.entries(v)) { if (k === 'paramID' && typeof x === 'string') out.add(x); else walk(x); }
+    else if (isObj(v)) for (const [k, x] of Object.entries(v)) { if (k === 'paramID' && typeof x === 'string') { if (x.trim()) out.add(x); } else walk(x); }
   };
   walk(definition);
   return [...out];

@@ -227,13 +227,14 @@ test('owner_alias and entitlement_values: people and entitlements with another n
 
 test('workflow_parameters: found by name in the target, and one that is missing blocks', async () => {
   const wf = (id: string, body: string) => ({ name: 'Acme Call', enabled: false, trigger: { type: 'EVENT', attributes: { id: 'idn:identity-created' } },
-    definition: { start: 'Call', steps: { Call: { actionId: 'sp:http', attributes: { url: 'https://hooks.acme.example', body, auth: { paramID: id } } }, End: { type: 'success' } } } });
+    definition: { start: 'Call', steps: { Call: { actionId: 'sp:http', attributes: { url: 'https://hooks.acme.example', body, auth: { paramID: id }, notChosen: { paramID: '' } } }, End: { type: 'success' } } } });
   env.sbx.add(item('WORKFLOW', 'Acme Call', wf('sbx-param', 'new'), 'SBX-W')); env.prd.add(item('WORKFLOW', 'Acme Call', wf('prd-param', 'old'), 'PRD-W'));
   x(env.sbx).parameters.push({ id: 'sbx-param', name: 'Hook key', type: 'SECRET' });
   try {
     features({ workflow_route: true, workflow_parameters: true });
     const none = await planned('W1', ['WORKFLOW::Acme Call']);
     assert.match(none.p.blockers.join(' '), /workflow parameter "Hook key", which isn't in acme/);
+    assert.doesNotMatch(none.p.blockers.join(' '), /workflow parameter ""/, 'a field where nothing is chosen needs nothing');
     x(env.prd).parameters.push({ id: 'prd-param', name: 'Hook key', type: 'SECRET' });
     const { code, p } = await planned('W2', ['WORKFLOW::Acme Call']);
     assert.equal(code, 0, p.blockers.join(' | '));
