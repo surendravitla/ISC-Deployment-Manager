@@ -470,7 +470,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 312 | Machine account subtypes, classification and mappings of a source | Deployed, compared, rolled back and deleted like other settings of a source; blocked where the tenant has no license | everyfeature | Yes |
 | 313 | A SaaS connector as its source, attached or in Git | Built without running anything of it; the same source gives the same file; what can't be built says why and stops only its own deployment | connectorbuild | Yes. Both tenants, as raw files and as a .zip. 36 of 46 public connectors build; the other 10 lack a usable lock file or take a part from elsewhere |
 | 314 | A new source on a connector in the cloud | Created in two steps and linked to the connector, so its test and aggregation work | secretroute | Yes. Both tenants, with accounts, entitlements, an access profile and a role |
-| 315 | One command: plan, ask, deploy, check | Stops where an approval is needed, also with --yes; found by its ticket from any folder | onecommand | Not yet |
+| 315 | One command: plan, ask, deploy, check | Stops where an approval is needed, also with --yes; found by its ticket from any folder | onecommand | Yes |
 | 316 | Free up space: looked at first, then removed | Only finished deployments of that age and leftover files; never one that is open, running or can still be rolled back; who did it is noted | secondlist, buttons | Not needed there |
 | 317 | An identity profile whose attributes change | How many people get another lifecycle state, what that state does to them, who gets or loses a role by its rule | reach | Yes. 5 people of an own source, then 10,000: in 78 seconds about 370 of them (200 to 650) losing a role; 300 is right |
 | 318 | A transform used by profiles, sources or other transforms | What uses it, also through another transform, and the people behind it | reach | Yes. Two transforms used by a profile |
@@ -505,7 +505,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 347 | A rule, workflow or template that differs in one line | Only the changed lines with what stands around them: comparison, plan, check after a deployment, connector settings, evidence, PDF | textdiff, versions | Yes |
 | 348 | One tenant connected twice, as the sandbox and as a stage | Offered once in the comparison | versions, screens | Yes |
 | 349 | The object of an earlier version chosen from a list | Kind and name from what deployments changed; another name can be typed | versions, screens | Yes |
-| 350 | When a change of access reaches people | Said on the plan and after the deployment: at SailPoint's daily processing, or after Apply Changes | screens | Not yet |
+| 350 | When a change of access reaches people | Said on the plan and after the deployment: at SailPoint's daily processing, or after Apply Changes | screens | Yes |
 | 351 | A role whose rule says starts with, ends with or contains, with a hyphen, a space or signs in the value | The same people as in SailPoint are counted | analysis | Yes |
 | 352 | A role whose rule says department is Office, and there is a department "East Office" | Only the first are counted, in any capitals | analysis | Not yet |
 | 353 | A deployment opened before its plan is ready: a version planned again, changes brought back | The page waits, says what the plan is doing, and opens it. A plan that failed says why | versions, screens | Not yet |
@@ -552,7 +552,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 394 | An application SailPoint makes and then refuses to complete | It is taken away again, so that the next try makes no second one | applications | Not yet |
 | 395 | An access profile or a source that an application uses is to be deleted | The plan names the application | applications | Not yet |
 | 396 | A new object of each kind that has another name in the target | Created there under its name, each link to the right object; the same deployment again has nothing to do; a rollback deletes it | names | Yes: 15 objects of 15 kinds, verified, nothing to do the second time, all 15 deleted by the rollback |
-| 397 | A known object is renamed by hand in the sandbox, in the target, or in both | Still one object; the target keeps the name it has there | names | Not yet |
+| 397 | A known object is renamed by hand in the sandbox, in the target, or in both | Still one object; the target keeps the name it has there | names | Yes |
 | 398 | A name with a * finds an object that is in the target already | The plan stops until somebody links it or chooses another name | names, buttons | Yes, in a plan |
 | 399 | A full name in Settings finds an object that is in the target already | Linked, and the plan says to what | names | Not yet |
 | 400 | Two objects of the sandbox would get one name | The plan stops and names both | names | Not yet |
@@ -565,7 +565,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 407 | Two stages, each with names of its own | One plan goes through both, each with its names, and both are rolled back | namesflow | Not yet |
 | 408 | Compare, drift, back to how it was, an earlier version and a planned delete of an object with another name | It is one object: never missing, never extra, never to be deleted by mistake | namesflow | Not yet |
 | 409 | A change made by hand in production is recorded in Git, and the object has another name there | It goes into the file of the sandbox's name, with the names of the sandbox inside | namesflow | Not yet |
-| 410 | A pipeline without the app, with names per tenant | Without name-pairs.json the plan stops; with the file it knows the objects | names | Not yet |
+| 410 | A pipeline without the app, with names per tenant | Without name-pairs.json the plan stops; with the file it knows the objects | names | Yes |
 | 411 | A value per tenant, a secret or a part that stays is set for an object with another name | It is kept under the name of the sandbox and holds under the other one | names | Yes, a value per tenant |
 | 412 | The preview of a name, unlinking, and a known object that is gone | The number of objects and of names that are there already; an admin can unlink; gone ones are marked | namesflow, buttons | Yes |
 | 413 | Code names a source by its technical name | The target's own is looked up in the activity log and shown; connector rules can be changed, cloud rules not; a source that is new or not in the log is said | names | Yes: found in the log of both tenants, stopped the plan, and known afterwards |
@@ -576,7 +576,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 418 | An object with three owners, one of them not in the target | Each one is looked for; the missing one is named with what was tried | everyfeature, needs | Yes, in a plan |
 | 419 | A source is renamed in one tenant | Every text with the old name changes, what refers to it by its id follows, people are told when it feeds an identity profile, and a rollback gives the old name back | rename, buttons | Yes, a source that feeds people, with one more approval |
 | 420 | A role, access profile, identity profile, group, workflow, form, password policy or connector rule is renamed in one tenant | Renamed and renamed back | rename | Yes for a group, an access profile, an identity profile, an application and a source |
-| 421 | A transform or cloud rule is to be renamed, or the new name is taken | Refused with the reason, before anything is planned | rename | Not yet |
+| 421 | A transform or cloud rule is to be renamed, or the new name is taken | Refused with the reason, before anything is planned | rename | Yes |
 | 422 | An approver looks at a plan whose author confirmed names | Each confirmed place is one line at the top of the plan, on the Approvals page and in the message, the worst first | names, buttons | Yes |
 | 423 | Names per tenant is switched off and was never used | Names stay as they are; no question, no line and no extra approval about names | names | Yes, in a plan |
 | 424 | Names per tenant is switched off after it was used | The plan says at the top which objects would be created a second time; switched on again, they are found | names | Yes |
@@ -648,5 +648,5 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 490 | A pipeline with one tenant whose connection is called ISC_PRD | It is planned for that tenant and deployed there, and never for the one called ISC_DST | steps | Yes. GitLab and Azure DevOps |
 | 491 | A deployment is rolled back from the pipeline, and then another change is merged | The next plan has only the new change, and not what was rolled back. A change whose run had failed still comes along | pipelinefiles | Yes. GitLab |
 | 492 | policy.json changes in a commit of its own, and a change of objects follows | The new rules count at once, also when the commits were merged as one | steps | Yes. Azure DevOps |
-| 493 | A pipeline whose connection has no tenant, client id or secret | One message names everything that is missing and where to enter it | steps | Not yet |
+| 493 | A pipeline whose connection has no tenant, client id or secret | One message names everything that is missing and where to enter it | steps | Yes |
 | 494 | An owner who is not in the target, in a pipeline | It is said once, and no note is asked for it | pipelineapp | Not yet |

@@ -29,6 +29,8 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **People by any name.** In Settings, a person can be added by user name, email address, display name or uid. The app looks them up in SailPoint when you save, and writes the user name.
 - **Nobody approves their own change.** The switch for that is gone.
 - **Needs attention: found, or can't be checked.** A point says what was read, where, when and what came back, with the request and the answer, or why only SailPoint can know it. Nothing is shown on a guess any more. Each needs a note from the developer, on the page or, in a pipeline, in a commit message. A pipeline without the note stops before the approval.
+- **What several objects wait for is said once**, with the names of all of them: a source, a cluster or a file that is missing in the target. The approver reads sources that fail and passwords that are not copied the same way.
+- **The earlier versions of an object** are looked up without holding up everybody else who uses the app.
 - **Emails name the objects, the people who get or lose access, the source tenant, when it is deployed and how long the approval is valid**, with a red label for Production. People are shown with their full names.
 - **Reminders** go out when nobody answers an approval for 24 hours. An approval is valid for 7 days for Production and 30 days for other targets.
 - **A planned day** can be set for a deployment. The approver reads it, and who starts it.
@@ -281,7 +283,7 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **A comparison is faster and clearer.** Details of a source that is only in the target are no longer read, which took minutes on a big
   tenant. While it runs, and after the deployment path changed to other tenants, the old list isn't shown.
 - **Fixed: a new identity profile whose priority is taken in the target** was refused ("Value of priority should be unique"). It gets the
-  next free priority, and the plan says so. **Fixed: a new workflow whose owner SailPoint knows by another name** was refused; the owner is
+  next free priority, and the plan says so, also when somebody takes it between the plan and the deployment. **Fixed: a new workflow whose owner SailPoint knows by another name** was refused; the owner is
   sent by its id alone then.
 - **Work goes on when its page is left.** Preparing files for Git, a comparison, a plan, a search for a credential or for values and
   the checks started on a page are found again on the way back, also after the page is loaded again. What was chosen and typed on New

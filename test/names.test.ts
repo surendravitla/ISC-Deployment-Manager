@@ -185,6 +185,7 @@ test('two that would get one name stop the plan; a name that is there from befor
   const p = await plan('C1', ['ROLE::Other', 'ROLE::Viewer-NonProd', 'ACCESS_PROFILE::Read-NonProd', 'SOURCE::HR-NonProd', 'CONNECTOR_RULE::Map-NonProd']);
   assert.notEqual(p.rc, 0);
   assert.match(p.blockers.join(), /ROLE::Other and ROLE::Viewer-NonProd would both be called ROLE::Viewer-Prod/);
+  assert.doesNotMatch(p.blockers.join(), /share this name/, 'said once');
   policy(ALL);
   env.prd.add(item('CONNECTOR_RULE', 'Map-NonProd', { name: 'Map-NonProd', type: 'BuildMap', sourceCode: { version: '1.0', script: 'old' } }));
   (env.sbx.objects['CONNECTOR_RULE::Map-NonProd'].object as any).sourceCode.script = 'return lookup("HR-NonProd");';

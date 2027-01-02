@@ -1,6 +1,6 @@
 /** The deployment lifecycle: plan -> approve -> apply -> verify -> (rollback) -> report. */
 import { fieldWords } from './words';
-import { NAMES_FILE, NameAnswer, NameQuestion, Names, answeredThere, applyNames, forgetPairs, codeBlocker, nameNotes, textBlocker, pairsFor, pairsOf, rememberPairs, settingsNamed, thereOf } from './names';
+import { NAMES_FILE, NameAnswer, NameQuestion, Names, answeredThere, applyNames, clashes, forgetPairs, codeBlocker, nameNotes, textBlocker, pairsFor, pairsOf, rememberPairs, settingsNamed, thereOf } from './names';
 import { addressCautions, ownAddress } from './tenantaddress';
 import { Rename, asRenamed, nameBack, namesOf as renameNames, renameCautions, renameNow } from './rename';
 import { askTechnical, asThere, oldTechnicalNames, technicalBlocker } from './technames';
@@ -768,6 +768,8 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     const c = field && f.find((x) => x.path === field && x.target && x.bundle);
     return c ? [`${k}: SailPoint doesn't let ${word} be changed (it is "${c.target}" in ${target.tenantName}, and "${c.bundle}" here). Give the changed one a new name${k.startsWith('TRANSFORM::') ? ' and use that name where it is used' : ''}, or delete it in the target and plan again.`] : [];
   });
+  // Two objects that would get one name are named by what they are called in the sandbox, and only once.
+  const twoAsOne = clashes(called.bundle).map((c) => c.key);
   const nameSaid = nameNotes(called, targetExport, target.tenantName, touched, answers, !!o.rename);
   if (o.rename) nameSaid.cautions = nameSaid.cautions.filter((c) => !c.id.startsWith('name-links:'));
   nameSaid.questions.push(...technical.filter((q) => touched.has(q.key)));
@@ -793,7 +795,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   for (const q of nameSaid.questions) if (q.answer) q.by = given[q.id] === q.answer ? o.author : fromFile[q.id] === q.answer ? 'policy.json' : 'target';
   const decided = nameSaid.questions.filter((q) => q.answer && q.by !== 'target').map((q) => [q.id, q.answer]);
   if (decided.length) { bundle = { ...bundle, nameAnswers: Object.fromEntries(decided) } as ExportDoc; run.save('bundle.json', bundle); }
-  const routeBlockers: string[] = [...nameSaid.blockers, ...(o.noPairs && called.renamed.length ? [`This pipeline does not know what was deployed to ${target.tenantName} before. An object that somebody renamed there would be created a second time. Connect the pipeline to the app, or keep the file name-pairs.json of the last run in the repository. For the very first deployment, add that file with {} in it.`] : []), ...keptAsIs, ...sharedNames(bundle, targetExport, target.tenantName), ...(cv?.blockers ?? []), ...new Set([...filled.missing, ...tv.missing, ...(cv?.missing ?? [])]), ...(matched?.problems ?? [])];
+  const routeBlockers: string[] = [...nameSaid.blockers, ...(o.noPairs && called.renamed.length ? [`This pipeline does not know what was deployed to ${target.tenantName} before. An object that somebody renamed there would be created a second time. Connect the pipeline to the app, or keep the file name-pairs.json of the last run in the repository. For the very first deployment, add that file with {} in it.`] : []), ...keptAsIs, ...sharedNames(bundle, targetExport, target.tenantName).filter((b) => !twoAsOne.some((k) => b.startsWith(`${k}: `))), ...(cv?.blockers ?? []), ...new Set([...filled.missing, ...tv.missing, ...(cv?.missing ?? [])]), ...(matched?.problems ?? [])];
   if (via === 'auto') {
     const other = bundle.objects.map(keyOf).filter((k) => !SPCONFIG_IMPORTABLE.has(k.split('::')[0]) && !OBJECT_ROUTE_TYPES.has(k.split('::')[0])
       && !PSEUDO_TYPES.has(k.split('::')[0]) && !EXTRA_TYPES[k.split('::')[0]]);

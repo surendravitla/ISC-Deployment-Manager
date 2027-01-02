@@ -769,7 +769,8 @@ async function command(argv: string[], log: (s: string) => void, err: (s: string
 if (require.main === module) {
   try { loadSecretBundles(); } catch (e) { console.error(`ERROR: ${(e as Error).message}`); process.exit(1); }
   main(process.argv.slice(2)).then((code) => process.exit(code), (e) => {
-    console.error(e);
+    // What is said for people comes alone; only what nobody foresaw comes with the place in the code.
+    console.error(Number((e as { status?: number })?.status) ? `ERROR: ${(e as Error).message}` : e);
     process.exit(1);
   });
 }
