@@ -105,9 +105,8 @@ pipeline {
                   # A branch is compared with where it left the main branch, a merge with what was built before it: several
                   # commits merged without a merge commit are one change.
                   if [ -n "$DEPLOYS" ]; then
-                    BASE="$HEAD^1"; before="${GIT_PREVIOUS_COMMIT:-none}"
-                    # Built again for the same commit: what the last build that went well was made for.
-                    [ "$before" != "$HEAD" ] || before="${GIT_PREVIOUS_SUCCESSFUL_COMMIT:-none}"
+                    # What the last build that went well was made for: a change whose build failed is not deployed yet, so it comes along.
+                    BASE="$HEAD^1"; before="${GIT_PREVIOUS_SUCCESSFUL_COMMIT:-${GIT_PREVIOUS_COMMIT:-none}}"
                     [ "$before" = "$HEAD" ] || ! git merge-base --is-ancestor "$before" "$HEAD" 2>/dev/null || BASE="$before"
                     export BASE MERGED=yes
                   else export BASE="$(git merge-base "origin/$MAIN_BRANCH" HEAD)"; fi

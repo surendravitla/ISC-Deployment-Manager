@@ -423,7 +423,7 @@ export function nearlyThere(adds: string[], target: ExportDoc): { id: string; ke
   const there = new Map(target.objects.map((x) => [loosely(keyOf(x)), keyOf(x)]));
   return adds.flatMap((key) => {
     const other = key.startsWith('DELETE::') ? undefined : there.get(loosely(key));
-    return other && other !== key ? [{ id: `nearly-there:${key}`, key, text: `${key} is new in the target, but "${nameOf(other)}" is there already (${differs(nameOf(key), nameOf(other))}). After this deployment there are two. If they are the same object, give both the same name and plan again.` }] : [];
+    return other && other !== key ? [{ id: `nearly-there:${key}`, key, text: `${key} is new in the target, but "${nameOf(other)}" is there already (${differs(nameOf(key), nameOf(other))}). After this deployment there are two${/capitals/.test(differs(nameOf(key), nameOf(other))) ? ', and the app can no longer change or delete either of them' : ''}. If they are the same object, give both the same name and plan again.` }] : [];
   });
 }
 

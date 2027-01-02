@@ -319,7 +319,7 @@ export async function reachOf(inp: ReachInput, a: Omit<Analysis, 'coverage' | 'e
     const n = /^([\d,]+) (?:person|people) /.exec(d.effect ?? '') ?? /\(([\d,]+) (?:person|people) /.exec(d.effect ?? '');
     const its = typeOf(d.key), has = ['ROLE', 'ACCESS_PROFILE', 'SOURCE', 'IDENTITY_PROFILE'].includes(its) ? queryFor([d.key]) : null;
     if (n) s.group(d.key, its === 'SOURCE' ? 'Have an account on it' : its === 'IDENTITY_PROFILE' ? 'Are in it' : 'Lose it', Number(n[1].replace(/,/g, '')), has);
-    out.push({ key: d.key, change: 'deleted', people: n ? Number(n[1].replace(/,/g, '')) : /^No(?:body| one) has it|none belongs to a person/.test(d.effect ?? '') ? 0 : null, what: d.effect || 'It is deleted. Nothing in the target uses it.' });
+    out.push({ key: d.key, change: 'deleted', people: n ? Number(n[1].replace(/,/g, '')) : /^No(?:body| one) has it|^It has no (?:members|identities)|none belongs to a person/.test(d.effect ?? '') ? 0 : null, what: d.effect || 'It is deleted. Nothing in the target uses it.' });
   }
   const mine = [...inp.adds.map((k) => [k, true] as const), ...Object.keys(inp.modifies).map((k) => [k, false] as const)].filter(([k]) => typeOf(k) !== 'DELETE');
   for (const [key, isNew] of mine) out.push({ key, change: isNew ? 'new' : 'changed', ...await one(key, isNew && !target.has(key)) });

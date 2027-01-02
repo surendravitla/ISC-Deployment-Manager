@@ -624,6 +624,10 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   say('Checking workflows and owners');
   const pc = await planChecks(target, bundle, { matched: matched?.ids, alias: matchOn.alias, attributes: targetExport.objects.filter((x) => x.self?.type === 'IDENTITY_PROFILE').flatMap((x) => ((x.object as any)?.identityAttributeConfig?.attributeTransforms ?? []).map((t: any) => String(t?.identityAttributeName ?? ''))) });
   pc.cautions.push(...order.cautions);
+  // The same number under another name can be somebody else: said, so that the developer looks.
+  const byNumber = new Map<string, string[]>();
+  for (const x of matched?.applied ?? []) if (x.value === 'Matched by employee number') byNumber.set(`${x.from}|${x.to}`, [...new Set([...(byNumber.get(`${x.from}|${x.to}`) ?? []), x.key])]);
+  for (const [who, keys] of byNumber) { const [from, to] = who.split('|'); pc.cautions.push({ id: `same-number:${from}`, key: keys[0], text: `${from} from the sandbox becomes ${to} in ${target.tenantName}, because both have the same employee number (${keys.slice(0, 3).join(', ')}${keys.length > 3 ? ` and ${keys.length - 3} more` : ''}). If they are two different people, choose the right person.` }); }
   const thereNow = new Set(targetExport.objects.map((x) => keyOf(x).toLowerCase()));
   for (const it of bundle.objects.filter((x) => x.self?.type === 'CONNECTOR_RULE' && thereNow.has(keyOf(x).toLowerCase()))) {
     const runs = sourcesRunning(String(it.self?.name), targetExport.objects);

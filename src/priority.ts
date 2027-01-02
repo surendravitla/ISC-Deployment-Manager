@@ -48,7 +48,9 @@ export function points(p: Plan, blockers: string[] = p.blockers ?? []): Point[] 
   const out: Point[] = blockers.filter((b) => !nobody(b)).map((text) => ({ weight: 'fix', from: 'blocker', text }));
   for (const who of fixes) { const c = missing.get(who)!; out.push({ weight: 'fix', from: 'caution', text: several(who) ? c.text.replace(/ isn't in .*$/, ` can't be matched, because ${several(who)}. Choose the right person.`) : c.text.replace(/ SailPoint takes no object .*$/, ' Choose another owner or create the identity first.'), id: c.id, key: c.key, ...(c.keys ? { keys: c.keys } : {}) }); }
   const facts: string[] = [], dels = deletedKeys(p).length, access = p.analysis?.access ?? [];
-  if (dels) facts.push(`${count(dels, 'object')} ${dels === 1 ? 'is' : 'are'} deleted from ${p.target}.`);
+  // Each of them has a point of its own already: how many there are says nothing new.
+  const told = (p.cautions ?? []).filter((c) => /deleted from /.test(c.text)).map((c) => c.text).join('\n'), eachTold = dels > 0 && deletedKeys(p).every((k) => told.includes(k.slice('DELETE::'.length).split('::').slice(1).join('::')));
+  if (dels && !eachTold) facts.push(`${count(dels, 'object')} ${dels === 1 ? 'is' : 'are'} deleted from ${p.target}.`);
   facts.push(...namesConfirmed(p));
   // A role with many people has a point of its own, with its name: they are not counted a second time here.
   const named = new Set((p.analysis?.findings ?? []).filter((f) => f.id === 'f-access').map((f) => f.key)), rest0 = access.filter((r) => !named.has(r.key));

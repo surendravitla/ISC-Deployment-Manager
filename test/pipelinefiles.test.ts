@@ -85,6 +85,10 @@ test('Azure DevOps: what is new is counted from the run before this one', async 
     let out = ''; p.stdout.on('data', (d) => { out += d; }); p.on('close', () => done(out));
   });
   assert.equal(await ask(), 'before');
+  const ended = (id: number, sourceVersion: string, result: string) => ({ ...build(id, 'individualCI', sourceVersion), result });
+  list = [build(7, 'individualCI', 'this'), ended(6, 'broken', 'failed'), ended(5, 'refused', 'canceled'), ended(4, 'good', 'succeeded'), ended(3, 'older', 'succeeded')] as any;
+  assert.equal(await ask(), 'good', 'a change whose run failed comes along');
+  list = [build(7, 'individualCI', 'this'), ended(6, 'broken', 'failed')] as any; assert.equal(await ask(), 'broken', 'none went well yet');
   list = [build(7, 'individualCI', 'this')]; assert.equal(await ask(), '', 'the first run');
   status = 403; assert.equal(await ask(), '', 'not allowed to read it');
   server.close();

@@ -121,7 +121,9 @@ export function sharedNames(bundle: ExportDoc, targetExport: ExportDoc, target: 
     const same = there.get(k.replace(/^delete::/, '')) ?? [];
     const own = profileOf(items[0]);
     const n = Math.max(items.length, same.length);
-    if (n > 1) out.push(`${key}: ${n} objects of this type share this name${items.length > 1 ? '' : ` in ${target}`}, and the app goes by the name, so it can't tell them apart. Rename one, or make this change in SailPoint.`);
+    const names = [...new Set(same.map((x) => String(x.self?.name)))];
+    if (n > 1 && items.length === 1 && names.length === n) out.push(`${key}: ${target} has ${names.map((x) => `"${x}"`).join(' and ')}. The names differ only in capitals, and the app doesn't tell such names apart, so it changes neither of them. Rename one, or make this change in SailPoint.`);
+    else if (n > 1) out.push(`${key}: ${n} objects of this type share this name${items.length > 1 ? '' : ` in ${target}`}, and the app goes by the name, so it can't tell them apart. Rename one, or make this change in SailPoint.`);
     else if (same.length && own && profileOf(same[0]) && profileOf(same[0]) !== own) {
       out.push(`${key}: this name belongs to "${profileOf(same[0])}" in ${target}, not to "${own}", and the app goes by the name, so it can't tell them apart. Make this change in SailPoint.`);
     }

@@ -7,7 +7,7 @@ import { CANT, FOUND, needsAttention } from '../src/proof';
 const root = join(__dirname, '..', '..'), FILES = ['planchecks', 'analysis', 'coverage', 'ownvalues', 'objectapi', 'rename', 'technames', 'names', 'pipeline', 'owners'];
 const read = (f: string) => readFileSync(join(root, 'src', `${f}.ts`), 'utf8');
 /** What is only good to know: it asks for nothing and raises no risk. A new point has to be put on this list or into proof.ts. */
-const GOOD = ['allowance:', 'connector-build:', 'connector-version:', 'hub:', 'level-unchecked:', 'line', 'name-cloud:', 'priority:', 'read-only', 'removed-from-git', 'rename-rule', 'rename-technical', 'source-route:', 'trigger:', 'wf-off:', 'workflow-state:', 's-rule-name', 's-sample', 's-wf-steps'];
+const GOOD = ['allowance:', 'same-number:', 'connector-build:', 'connector-version:', 'hub:', 'level-unchecked:', 'line', 'name-cloud:', 'priority:', 'read-only', 'removed-from-git', 'rename-rule', 'rename-technical', 'source-route:', 'trigger:', 'wf-off:', 'workflow-state:', 's-rule-name', 's-sample', 's-wf-steps'];
 
 test('each point of a plan is either found, can not be checked, or only good to know', () => {
   const ids = new Set<string>();
