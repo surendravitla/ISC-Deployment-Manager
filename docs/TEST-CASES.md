@@ -637,3 +637,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 479 | A manager approves for Production while points need attention | One question says how many points, and no box has to be ticked | levels, screens | Not yet |
 | 480 | Several deployments are approved together and one of them is refused | The top of the page names the ones that went through and the one that didn't, with the reason | screens | Not yet |
 | 481 | Many real objects at once, whose source, people and rules are new in the target | Each thing is said once: one line for an object and its entitlements, one for the passwords of a source, one for its rules, one for a missing owner | everyfeature | Not yet |
+| 482 | Somebody is added in Settings by email address, display name or uid | The user name from SailPoint is saved, and the page says who was found. A name that several people have asks which one; a name nobody has is said | screens | Not yet |
+| 483 | Three or more new groups in one deployment, or three or more sources whose connection fails already | The approver reads one line with all the names, and not one for each | reach | Not yet |
+| 484 | Several objects need the same source that the target doesn't have | One line names the source and the objects that use it | priority | Not yet |
+| 485 | A source or workflow says which column or answer field fills which attribute, such as userName | It is not taken for a user name, an address or a password that is missing | coverage | Not yet |

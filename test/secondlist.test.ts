@@ -5,6 +5,7 @@ import { afterEach, beforeEach, test } from 'node:test';
 import { looksRenamed, nearlyThere } from '../src/analysis';
 import { peopleAffected, riskOf } from '../src/governance';
 import { userPlaces } from '../src/coverage';
+import { likelyFields } from '../src/valuetable';
 import { plainSecrets } from '../src/planchecks';
 import { loadPolicy } from '../src/policy';
 import { item } from '../src/testing/fakeTenant';
@@ -344,4 +345,12 @@ test('a new Active Directory source whose file names users and no passwords: eac
   env.prd.add(item('SOURCE', 'Acme AD', { ...ad({}), description: 'old' }, 'P-AD'));
   await plan('CHG92', ['SOURCE::Acme AD'], { min_approvals: 0 });
   assert.ok(!json('runs/CHG92/plan.json').cautions.some((x: any) => x.id.startsWith('password-missing')), 'a source that is there has its passwords already');
+});
+
+test('the names of columns and answer fields are no user names, addresses or passwords', () => {
+  const attrs = { schemaColumnMapping: { userName: 'userName', email: 'email' }, connectionParameters: [{ resMappingObj: { username: 'username' } }], group: { host: 'local' }, host: 'local' };
+  assert.deepEqual(userPlaces(attrs), []);
+  assert.deepEqual(likelyFields({ self: { type: 'SOURCE', name: 'Acme' }, object: { connectorAttributes: attrs } } as any), []);
+  const step = { definition: { steps: { Call: { attributes: { param_oauth: { mapping: { auth_client_id: 'clientId', auth_token_url: 'tokenURL' } } } } } } };
+  assert.deepEqual(likelyFields({ self: { type: 'WORKFLOW', name: 'Acme' }, object: step } as any), []);
 });
